@@ -706,6 +706,9 @@ export default function Kyc() {
         const result = response.data?.captures?.find((item) => item.label === label);
         if (!result) throw new Error("Document could not be checked. Please recapture.");
         if(label === "liveFace") {
+          if(!response.data?.user)throw new Error("Face profile photo was not saved. Please retry.");
+          saveUserToStorage(response.data.user);
+          window.dispatchEvent(new StorageEvent("storage",{key:"user"}));
           setUploads((current)=>({...current,[label]:{fileName:file.name,status:"uploaded",document}}));
           setExistingDocuments((current)=>({...current,[label]:document.url}));
         } else setUploads((current) => ({ ...current, [label]: { file, fileName:file.name, status:"review", document, detected:result.fields || {} } }));
@@ -1044,7 +1047,7 @@ export default function Kyc() {
             </div>
             {["buyer","grower"].includes(form.roleType) && <OptionalKycSection title="Live Face Capture - Optional">
               <KycFaceCapture disabled={!isSectionEditable("personal")} onCapture={(file)=>uploadKycFile("liveFace",file)} />
-              <p role="status" className="mt-2 text-sm">{uploads.liveFace?.error || (uploads.liveFace?.status==="uploaded" || existingDocuments.liveFace ? "Face captured" : uploads.liveFace?.status==="checking" || uploads.liveFace?.status==="uploading" ? "Saving face image..." : "Only the final image is saved; this is not identity verification.")}</p>
+              <p role="status" className="mt-2 text-sm">{uploads.liveFace?.error || (uploads.liveFace?.status==="uploaded" || existingDocuments.liveFace ? "Face captured" : uploads.liveFace?.status==="checking" || uploads.liveFace?.status==="uploading" ? "Saving face image..." : "The final image also becomes your profile photo; this is not identity verification.")}</p>
             </OptionalKycSection>}
             <KycSectionResubmit section="personal" state={sectionStates.personal} loading={loading} onResubmit={submitKyc} />
           </section>

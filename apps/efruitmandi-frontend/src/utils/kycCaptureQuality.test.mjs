@@ -70,3 +70,12 @@ it('feature-detects autofocus and tolerates unsupported devices',async()=>{
   await expect(requestContinuousFocus({})).resolves.toBeUndefined();
   await expect(requestContinuousFocus({getCapabilities:()=>{throw Error('unsupported');}})).resolves.toBeUndefined();
 });
+
+it('keeps a soft card detected while preventing readiness',()=>{
+ const result=inspectDocumentFrame(scene('blur'),1920,1440,{fast:true});
+ expect(result.present).toBe(true);expect(result.corners).toHaveLength(4);expect(result.error).toMatch(/focus/);
+});
+it('geometry alone never passes final detail validation',()=>{
+ expect(inspectDocumentFrame(scene('blankPage'),1920,1440).error).toBeTruthy();
+ expect(inspectDocumentFrame(scene('room'),1920,1440,{fast:true}).present).toBe(false);
+});

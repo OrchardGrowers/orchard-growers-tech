@@ -1,3 +1,4 @@
+import { liveFaceProfileUpdate } from "../services/kycLiveFaceProfile.js";
 import { validateNewKycCaptures } from "../services/kycCaptureValidation.js";
 import mongoose from "mongoose";
 import User from "../models/User.js";
@@ -1640,6 +1641,22 @@ export const updateKyc = async (req, res) => {
     const captureResults = await validateNewKycCaptures({ roleType, body: req.body, files: req.files, existingKyc, userId: req.user.id, reviewOnly: req.query?.captureReview === "1" });
     if (req.query?.captureReview === "1" && ["buyer", "grower"].includes(roleType)) {
       res.set("Cache-Control", "no-store");
+      const avatar = await liveFaceProfileUpdate({roleType,userId:req.user.id,documents:req.body.documents,captures:captureResults});
+      if(Object.keys(avatar).length) {
+        const documents=typeof req.body.documents==="string"?JSON.parse(req.body.documents):req.body.documents;
+        const face=documents.find(doc=>doc.label==="liveFace");
+        const savedDocuments=[...(existingKyc.documents||[]).filter(doc=>doc.label!=="liveFace"),face];
+        let user;
+        try {
+          const updates={...avatar};
+          if(existingUser.kycByRole?.[roleType])updates[`kycByRole.${roleType}.documents`]=savedDocuments;
+          else updates[`kycByRole.${roleType}`]={...existingKyc,documents:savedDocuments};
+          if(!existingUser.kyc?.roleType || existingUser.kyc.roleType===roleType)updates["kyc.documents"]=savedDocuments;
+          user=await User.findByIdAndUpdate(req.user.id,{$set:updates},{new:true}).select("-password -__v");
+          if(!user)throw new Error();
+        } catch {return res.status(503).json({msg:"Face profile photo could not be saved. Please retry."});}
+        return res.json({captures:captureResults,user});
+      }
       return res.json({ captures: captureResults });
     }
     // Final submissions must still agree with server-extracted identifiers.
@@ -1712,10 +1729,12 @@ export const updateKyc = async (req, res) => {
       });
     }
 
+    const avatar = await liveFaceProfileUpdate({roleType,userId:req.user.id,documents:req.body.documents,captures:captureResults});
     const user = await User.findByIdAndUpdate(
       req.user.id,
       {
         $set: {
+          ...avatar,
           kyc,
           [`kycByRole.${roleType}`]: kyc,
           ...(roleType === "buyer" ? { buyerVerified: false } : {}),

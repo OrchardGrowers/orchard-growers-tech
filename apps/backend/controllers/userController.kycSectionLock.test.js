@@ -1,9 +1,13 @@
+import * as faceProfile from "../services/kycLiveFaceProfile.js";
 import * as captureValidation from "../services/kycCaptureValidation.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import User from "../models/User.js";
 import VerificationRemark from "../models/VerificationRemark.js";
 import UserNotification from "../models/UserNotification.js";
 import { updateKyc } from "./userController.js";
+
+// Authentication endpoints are outside this KYC controller test.
+vi.mock("./authController.js",()=>({consumeOtpVerification:vi.fn(),isOtpVerified:vi.fn(),parseIdentifier:vi.fn()}));
 
 const USER_ID = "64b000000000000000000000001";
 
@@ -150,4 +154,31 @@ it("rejects final form identifiers that disagree with server extraction",async()
   const res=response();
   await updateKyc({user:{id:USER_ID},body:{roleType:"buyer"},files:{}},res);
   expect(res.status).toHaveBeenCalledWith(400);expect(save).not.toHaveBeenCalled();
+});
+
+it.each(["buyer","grower"])("saves validated %s face and avatar atomically and returns updated user",async role=>{
+ const existing=userWithKyc("NOT_SUBMITTED");existing.role=role;existing.profileTypes=[role];existing.kycByRole={[role]:{...completeKyc("NOT_SUBMITTED"),roleType:role}};
+ vi.spyOn(User,"findById").mockReturnValue({select:vi.fn().mockResolvedValue(existing)});
+ const face={label:"liveFace",url:"private",publicId:`efruitmandi/kyc/${role}/${USER_ID}/face`};
+ const avatar={[role==="buyer"?"buyerAvatarUrl":"avatarUrl"]:"avatar"};
+ vi.spyOn(captureValidation,"validateNewKycCaptures").mockResolvedValue([{label:"liveFace",fields:{}}]);
+ vi.spyOn(faceProfile,"liveFaceProfileUpdate").mockResolvedValue(avatar);
+ const save=vi.spyOn(User,"findByIdAndUpdate").mockReturnValue({select:vi.fn().mockResolvedValue({...existing,...avatar})});
+ const res=response();await updateKyc({user:{id:USER_ID},query:{captureReview:"1"},body:{roleType:role,documents:[face]},files:{}},res);
+ expect(save).toHaveBeenCalledWith(USER_ID,{$set:expect.objectContaining({...avatar,[`kycByRole.${role}.documents`]:[face]})},{new:true});
+ expect(res.json).toHaveBeenCalledWith(expect.objectContaining({user:expect.objectContaining(avatar)}));
+});
+it('failed face validation cannot update profile photo',async()=>{
+ vi.spyOn(User,"findById").mockReturnValue({select:vi.fn().mockResolvedValue(userWithKyc("NOT_SUBMITTED"))});
+ vi.spyOn(captureValidation,"validateNewKycCaptures").mockRejectedValue(Object.assign(new Error("Invalid capture"),{statusCode:400}));
+ const avatar=vi.spyOn(faceProfile,"liveFaceProfileUpdate");const save=vi.spyOn(User,"findByIdAndUpdate");
+ const res=response();await updateKyc({user:{id:USER_ID},query:{captureReview:"1"},body:{roleType:"buyer",documents:[]},files:{}},res);
+ expect(res.status).toHaveBeenCalledWith(400);expect(avatar).not.toHaveBeenCalled();expect(save).not.toHaveBeenCalled();
+});
+it('database failure returns an explicit face save error',async()=>{
+ vi.spyOn(User,"findById").mockReturnValue({select:vi.fn().mockResolvedValue(userWithKyc("NOT_SUBMITTED"))});
+ vi.spyOn(captureValidation,"validateNewKycCaptures").mockResolvedValue([{label:"liveFace",fields:{}}]);vi.spyOn(faceProfile,"liveFaceProfileUpdate").mockResolvedValue({buyerAvatarUrl:"avatar"});
+ vi.spyOn(User,"findByIdAndUpdate").mockReturnValue({select:vi.fn().mockRejectedValue(new Error("db error"))});
+ const res=response();await updateKyc({user:{id:USER_ID},query:{captureReview:"1"},body:{roleType:"buyer",documents:[{label:"liveFace"}]},files:{}},res);
+ expect(res.status).toHaveBeenCalledWith(503);expect(res.json).toHaveBeenCalledWith({msg:"Face profile photo could not be saved. Please retry."});
 });

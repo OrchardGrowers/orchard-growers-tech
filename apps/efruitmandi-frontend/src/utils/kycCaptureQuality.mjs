@@ -33,11 +33,10 @@ export const CAPTURE_GUIDANCE = {
   "Cancelled Cheque": "Place the complete cancelled cheque inside the frame.",
 };
 
-// Text-like connected components are the processing gate; geometry only helps crop.
-export function inspectDocumentFrame(frame, sourceWidth, sourceHeight) {
+// Geometry establishes presence; fine detail gates readiness separately.
+export function inspectDocumentFrame(frame, sourceWidth, sourceHeight, {fast=false}={}) {
   const {width:w,height:h,data}=frame;
   const quality=checkCaptureQuality(frame,sourceWidth,sourceHeight);
-  if(quality) return {error:quality.includes("blurred") ? "Hold steady or move the document slightly for focus." : quality};
   const gray=new Float32Array(w*h); let mean=0;
   for(let i=0;i<gray.length;i++){gray[i]=.299*data[i*4]+.587*data[i*4+1]+.114*data[i*4+2];mean+=gray[i];}
   const threshold=Math.min(175,Math.max(55,mean/gray.length-30));
@@ -63,8 +62,14 @@ export function inspectDocumentFrame(frame, sourceWidth, sourceHeight) {
     }
     return out;
   }
-  const chars=components(v=>v<threshold).filter(c=>c.count>=3 && c.width>=2 && c.width<w*.065 && c.height>=2 && c.height<h*.12 && c.count/(c.width*c.height)>.18);
-  if(chars.length<12 || chars.length>650) return {error: gray.filter(v=>v>248).length/gray.length>.35 ? "Reduce glare" : "Show document"};
+  const page=components(v=>v>175).filter(c=>c.count/(c.width*c.height)>.60 && c.width*c.height>w*h*.09 && c.width*c.height<w*h*.96 && c.width/c.height>.4 && c.width/c.height<4).sort((a,b)=>b.count-a.count)[0];
+  const presence=page ? {present:true,corners:page.corners.map(p=>({x:p.x/w,y:p.y/h})),signature:Array.from({length:128},(_,i)=>gray[Math.floor(i*gray.length/128)])} : {present:false};
+  const reject=error=>({...presence,error});
+  if(!page)return reject("Show document");
+  if(quality)return reject(/blurred|frame/.test(quality)?"Hold steady for focus":quality);
+  if(fast)return {...presence,error:"",verticalText:page.height>page.width*1.25};
+  const chars=components(v=>v<threshold).filter(c=>c.x>=page.x && c.y>=page.y && c.x+c.width<=page.x+page.width && c.y+c.height<=page.y+page.height && c.count>=3 && c.width>=2 && c.width<w*.065 && c.height>=2 && c.height<h*.12 && c.count/(c.width*c.height)>.18);
+  if(chars.length<12 || chars.length>650) return reject(gray.filter(v=>v>248).length/gray.length>.35 ? "Reduce glare" : "Hold steady for focus");
   let best={score:0,angle:0};
   for(let degrees=-90;degrees<=90;degrees+=5){
     const angle=degrees*Math.PI/180,rows=new Map();
@@ -73,15 +78,14 @@ export function inspectDocumentFrame(frame, sourceWidth, sourceHeight) {
     const score=lines.length>=3?lines.reduce((a,b)=>a+b,0):0;
     if(score>best.score || (score===best.score && Math.abs(degrees)<Math.abs(best.angle)))best={score,angle:degrees};
   }
-  if(best.score<12 || best.score<chars.length*.55) return {error:"Text is not readable"};
+  if(best.score<12 || best.score<chars.length*.55) return reject("Hold steady for focus");
   const minX=Math.min(...chars.map(c=>c.x)),maxX=Math.max(...chars.map(c=>c.x+c.width));
   const minY=Math.min(...chars.map(c=>c.y)),maxY=Math.max(...chars.map(c=>c.y+c.height));
-  if((maxX-minX)*(maxY-minY)<w*h*.06) return {error:"Move closer"};
-  const page=components(v=>v>175).filter(c=>c.x<=minX && c.y<=minY && c.x+c.width>=maxX && c.y+c.height>=maxY && c.count/(c.width*c.height)>.6 && c.width*c.height>w*h*.2).sort((a,b)=>a.count-b.count)[0];
+  if((maxX-minX)*(maxY-minY)<w*h*.06) return reject("Move closer");
   let bounds={x:0,y:0,width:1,height:1};
   if(page){const x=Math.max(0,page.x-w*.035),y=Math.max(0,page.y-h*.035);bounds={x:x/w,y:y/h,width:(Math.min(w,page.x+page.width+w*.035)-x)/w,height:(Math.min(h,page.y+page.height+h*.035)-y)/h};}
   if(Math.min(sourceWidth*bounds.width,sourceHeight*bounds.height)<720) bounds={x:0,y:0,width:1,height:1};
-  return {error:"",bounds,corners:page?.corners.map(p=>({x:p.x/w,y:p.y/h})),verticalText:Math.abs(best.angle)>60,rotation:Math.abs(best.angle)<=60?best.angle:0, signature:Array.from({length:128},(_,i)=>gray[Math.floor(i*gray.length/128)])};
+  return {...presence,error:"",bounds,corners:page?.corners.map(p=>({x:p.x/w,y:p.y/h})),verticalText:page.height>page.width*1.25 || Math.abs(best.angle)>60,rotation:Math.abs(best.angle)<=60?best.angle:0, signature:Array.from({length:128},(_,i)=>gray[Math.floor(i*gray.length/128)])};
 }
 
 export function canUseCapture({ checked, busy, disabled, expected, capturedType }) {

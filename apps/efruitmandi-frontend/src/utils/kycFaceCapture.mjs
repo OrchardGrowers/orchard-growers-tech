@@ -1,4 +1,4 @@
-﻿// Movement heuristic only. Coordinates are from the unmirrored camera image.
+// Movement heuristic only. Coordinates are from the unmirrored camera image.
 export const FACE_CAMERA_CONSTRAINTS={audio:false,video:{facingMode:{ideal:"user"},width:{ideal:1280},height:{ideal:960}}};
 export const FACE_STEPS=["Look straight","Turn your face slightly left","Look straight","Now turn slightly right","Hold still"];
 const center = locations => ({x:locations.reduce((n,p)=>n+p.x,0)/locations.length,y:locations.reduce((n,p)=>n+p.y,0)/locations.length});
@@ -29,4 +29,20 @@ export function advanceFaceChallenge(previous={},observation={}) {
   const count=expected&&stable?(previous.count||0)+1:0;
   if(count>=3){if(step===4)return {step:5,complete:true,capture:true,message:"Face movement completed"};return {step:step+1,count:0,last:observation,message:FACE_STEPS[step+1],capture:false};}
   return {step,count,last:observation,message:FACE_STEPS[step],capture:false};
+}
+
+export async function openFaceCamera(mediaDevices,Detector) {
+  let detector=null;
+  try {if(Detector)detector=new Detector({fastMode:false,maxDetectedFaces:3});}catch{}
+  const media=await mediaDevices.getUserMedia(FACE_CAMERA_CONSTRAINTS);
+  const facing=media.getVideoTracks()[0]?.getSettings?.().facingMode;
+  if(facing && facing!=="user") {
+    media.getTracks().forEach(track=>track.stop());
+    throw new Error("Front camera unavailable");
+  }
+  return {media,detector};
+}
+export function manualFaceChallenge(previous={},requested,error) {
+  if(previous.complete)return {...previous,capture:false};
+  return {step:0,capture:Boolean(requested && !error),complete:Boolean(requested && !error),message:error};
 }

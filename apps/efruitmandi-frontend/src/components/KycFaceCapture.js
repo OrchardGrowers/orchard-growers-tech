@@ -1,11 +1,11 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import KycScannerOverlay from "./KycScannerOverlay";
 import { checkCaptureQuality } from "../utils/kycCaptureQuality.mjs";
-import { FACE_CAMERA_CONSTRAINTS, FACE_STEPS, faceObservation, advanceFaceChallenge } from "../utils/kycFaceCapture.mjs";
+import { openFaceCamera, manualFaceChallenge, FACE_STEPS, faceObservation, advanceFaceChallenge } from "../utils/kycFaceCapture.mjs";
 export default function KycFaceCapture({disabled,onCapture}) {
-  const video=useRef(null),stream=useRef(null),generation=useRef(0),detector=useRef(null),challenge=useRef({}),running=useRef(false);
-  const [open,setOpen]=useState(false),[message,setMessage]=useState(""),[step,setStep]=useState(0),[ratio,setRatio]=useState(3/4);
-  const stop=()=>{generation.current++;stream.current?.getTracks().forEach(t=>t.stop());stream.current=null;detector.current=null;challenge.current={};};
+  const video=useRef(null),stream=useRef(null),generation=useRef(0),detector=useRef(null),challenge=useRef({}),running=useRef(false),manual=useRef(false);
+  const [fallback,setFallback]=useState(false),[open,setOpen]=useState(false),[message,setMessage]=useState(""),[step,setStep]=useState(0),[ratio,setRatio]=useState(3/4);
+  const stop=()=>{manual.current=false;generation.current++;stream.current?.getTracks().forEach(t=>t.stop());stream.current=null;detector.current=null;challenge.current={};};
   const close=()=>{stop();setOpen(false);};
   useEffect(()=>()=>stop(),[]);
   useEffect(()=>{if(disabled)close();},[disabled]);
@@ -14,31 +14,36 @@ export default function KycFaceCapture({disabled,onCapture}) {
     stop();setMessage("Position your face inside the frame");setStep(0);setOpen(true);
     const request=generation.current;
     try {
-      if(!window.FaceDetector){setMessage("Face movement capture is unavailable in this browser. This step is optional.");return;}
-      detector.current=new window.FaceDetector({fastMode:false,maxDetectedFaces:3});
-      const media=await navigator.mediaDevices.getUserMedia(FACE_CAMERA_CONSTRAINTS);
+      const {media,detector:availableDetector}=await openFaceCamera(navigator.mediaDevices,window.FaceDetector);
       if(request!==generation.current){media.getTracks().forEach(t=>t.stop());return;}
+      detector.current=availableDetector;setFallback(!availableDetector);
+      if(!availableDetector)setMessage("Manual live-camera capture. Face movement is not automatically verified.");
       stream.current=media;video.current.srcObject=media;await video.current.play();
-    } catch {if(request===generation.current){stop();setMessage("Camera or face detection unavailable. Allow camera access or use a supported browser.");}}
+    } catch (error) {if(request===generation.current){stop();setMessage(error.name==="NotAllowedError"?"Camera permission denied. Allow camera access and retry.":"Front camera unavailable. Use HTTPS, close other camera apps and retry.");}}
   };
   useEffect(()=>{
     if(!open)return undefined;
     const timer=setInterval(async()=>{
       const v=video.current;
-      if(running.current||!v?.videoWidth||!stream.current||!detector.current||challenge.current.complete)return;
+      if(running.current||!v?.videoWidth||!stream.current||challenge.current.complete)return;
       running.current=true;const request=generation.current;
       try {
         // A single in-memory frame is reused for detection, quality and final capture.
         const canvas=document.createElement("canvas");canvas.width=v.videoWidth;canvas.height=v.videoHeight;canvas.getContext("2d").drawImage(v,0,0);
-        const faces=await detector.current.detect(canvas);
+        let faces;
+        if(detector.current) {try {faces=await detector.current.detect(canvas);} catch {if(request!==generation.current)return;detector.current=null;setFallback(true);setMessage("Manual live-camera capture. Face movement is not automatically verified.");}}
         if(request!==generation.current)return;
-        const observation=faceObservation(faces,canvas.width,canvas.height);
+        let observation=faces?faceObservation(faces,canvas.width,canvas.height):{};
+        if(/cannot reliably/.test(observation.error||"")){detector.current=null;setFallback(true);setMessage("Manual live-camera capture. Face movement is not automatically verified.");observation={};}
+        if(!detector.current && !manual.current)return;
+        if(!detector.current)observation.box={x:0,y:0,width:canvas.width,height:canvas.height};
         if(!observation.error){
           const b=observation.box,sample=document.createElement("canvas");sample.width=160;sample.height=160;
           const ctx=sample.getContext("2d");ctx.drawImage(canvas,b.x,b.y,b.width,b.height,0,0,160,160);
           observation.error=checkCaptureQuality(ctx.getImageData(0,0,160,160),canvas.width,canvas.height,false);
         }
-        challenge.current=advanceFaceChallenge(challenge.current,observation);
+        challenge.current=detector.current?advanceFaceChallenge(challenge.current,observation):manualFaceChallenge(challenge.current,manual.current,observation.error);
+        manual.current=false;
         setRatio(canvas.width/canvas.height);setMessage(challenge.current.message);setStep(challenge.current.step);
         if(challenge.current.capture){
           setMessage("Capturing...");
@@ -50,7 +55,7 @@ export default function KycFaceCapture({disabled,onCapture}) {
           stream.current.getTracks().forEach(t=>t.stop());stream.current=null;
           const result=await onCapture(file);
           if(request!==generation.current)return;
-          setMessage(result===true?"Face captured. Face movement completed.":result?.error||"Capture failed. Try again.");
+          setMessage(result===true?detector.current?"Face captured. Face movement completed.":"Face captured. Movement was not automatically verified.":result?.error||"Capture failed. Try again.");
         }
       } catch {if(request===generation.current){stop();setMessage("Face movement could not be checked. Try again on a supported browser.");}}
       finally {running.current=false;}
@@ -63,7 +68,8 @@ export default function KycFaceCapture({disabled,onCapture}) {
       <p className="text-xs">Optional movement check; not identity verification.</p>
       <video ref={video} muted playsInline className="mx-auto block" style={{width:`min(100%, calc(65dvh * ${ratio}))`,transform:"scaleX(-1)"}} />
       <p role="status" className="my-2 font-bold">{message}</p>
-      <p className="text-sm">{FACE_STEPS.map((_,i)=>i<step?"✓":"○").join(" ")}</p>
+      {fallback && <button type="button" className="m-2 rounded bg-green-700 px-3 py-2 text-white" onClick={()=>{manual.current=true;}}>Capture live photo (manual)</button>}
+      {!fallback && <p className="text-sm">{FACE_STEPS.map((_,i)=>i<step?"✓":"○").join(" ")}</p>}
       <button type="button" onClick={start} className="m-2 rounded border px-3 py-2">Restart</button>
       <button type="button" onClick={close} className="m-2 rounded bg-green-700 px-3 py-2 text-white">Close</button>
     </KycScannerOverlay>}

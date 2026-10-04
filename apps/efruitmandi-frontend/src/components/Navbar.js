@@ -42,6 +42,7 @@ export default function Navbar() {
   const hasUser = hasAccessToken();
   const profileMenuRef = useRef(null);
   const currentUser = getCurrentUser();
+  const [,refreshProfile] = useState(0);
   const [countries, setCountries] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [isListening, setIsListening] = useState(false);
@@ -151,6 +152,7 @@ export default function Navbar() {
 
     const handleNotificationUpdate = () => refreshUnreadNotifications();
     const handleStorage = (event) => {
+      if(event.key === "user")refreshProfile(value=>value+1);
       if (!event.key || event.key === READ_NOTIFICATIONS_KEY) refreshUnreadNotifications();
     };
 

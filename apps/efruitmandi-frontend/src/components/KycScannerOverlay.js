@@ -1,11 +1,11 @@
-﻿import { useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 export default function KycScannerOverlay({ children, orientation="landscape", onClose, onOrientationChange }) {
   const root=useRef(null),close=useRef(onClose),change=useRef(onOrientationChange);
   close.current=onClose;change.current=onOrientationChange;
   useEffect(()=>{
     const element=root.current,previous=document.activeElement,overflow=document.body.style.overflow;
-    let disposed=false,locked=false;
+
     document.body.style.overflow="hidden"; element.focus();
     const update=()=>change.current?.(window.matchMedia("(pointer: coarse)").matches && window.innerHeight>window.innerWidth);
     const key=(event)=>{if(event.key==="Escape")close.current();if(event.key==="Tab"){
@@ -15,15 +15,9 @@ export default function KycScannerOverlay({ children, orientation="landscape", o
       else if(!event.shiftKey && document.activeElement===nodes.at(-1)){event.preventDefault();nodes[0].focus();}
     }};
     update();window.addEventListener("resize",update);window.addEventListener("orientationchange",update);element.addEventListener("keydown",key);
-    if(window.matchMedia("(pointer: coarse)").matches)void (async()=>{
-      try{await element.requestFullscreen?.();}catch{}
-      if(disposed){if(document.fullscreenElement===element)void document.exitFullscreen?.();return;}
-      try{if(!window.screen.orientation?.lock)return;await window.screen.orientation.lock(orientation);locked=true;if(disposed)window.screen.orientation?.unlock?.();}catch{}
-      update();
-    })();
     return ()=>{
-      disposed=true;window.removeEventListener("resize",update);window.removeEventListener("orientationchange",update);element.removeEventListener("keydown",key);
-      if(locked)try{window.screen.orientation?.unlock?.();}catch{}
+      window.removeEventListener("resize",update);window.removeEventListener("orientationchange",update);element.removeEventListener("keydown",key);
+
       if(document.fullscreenElement===element)void document.exitFullscreen?.().catch(()=>{});
       document.body.style.overflow=overflow;previous?.focus?.({preventScroll:true});
     };
