@@ -1,7 +1,8 @@
+import { openRearCamera, configureRearCamera, cameraDiagnostic, cameraFrame, encodeDocumentJpeg, ANALYSIS_WIDTH, DETAIL_WIDTH } from "../utils/kycCameraSource.mjs";
 import KycScannerOverlay from "./KycScannerOverlay";
 import { documentGuidance, scannerPresentation, documentViewport, DOCUMENT_ASPECT, retainDocument, focusGuidance, advanceDocumentReadiness } from "../utils/kycScannerGuidance.mjs";
 import { useEffect, useRef, useState } from "react";
-import { inspectDocumentFrame, CAPTURE_GUIDANCE, canUseCapture, requestContinuousFocus, advanceScanner } from "../utils/kycCaptureQuality.mjs";
+import { inspectDocumentFrame, CAPTURE_GUIDANCE, canUseCapture, advanceScanner } from "../utils/kycCaptureQuality.mjs";
 
 export default function KycCameraCapture({ disabled, documentTypes, onCapture, openLabel = "Open camera" }) {
   const video = useRef(null);
@@ -16,12 +17,7 @@ export default function KycCameraCapture({ disabled, documentTypes, onCapture, o
   const [busy, setBusy] = useState(false);
   const [outline,setOutline]=useState(null);
   const lastDocument=useRef({}),focusSince=useRef(0),readiness=useRef({});
-  const frame = (v, width) => {
-    const crop=documentViewport(v.videoWidth,v.videoHeight),canvas=document.createElement("canvas");
-    canvas.width=width || Math.round(crop.width);canvas.height=Math.round(canvas.width/DOCUMENT_ASPECT);
-    canvas.getContext("2d").drawImage(v,crop.x,crop.y,crop.width,crop.height,0,0,canvas.width,canvas.height);
-    return canvas;
-  };
+  const frame = cameraFrame;
   const inspect=(canvas,v,fast=false)=>{const crop=documentViewport(v.videoWidth,v.videoHeight);return inspectDocumentFrame(canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height),crop.width,crop.height,{fast});};
   const typesKey = documentTypes.join("|");
   const stop = () => { generation.current++; stream.current?.getTracks().forEach((track) => track.stop()); stream.current = null; };
@@ -41,12 +37,15 @@ export default function KycCameraCapture({ disabled, documentTypes, onCapture, o
     setDocumentType(documentTypes[0]);
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error();
-      const media = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 2560 }, height: { ideal: 1920 } } });
+      const media = await openRearCamera(navigator.mediaDevices);
       if (request !== generation.current) { media.getTracks().forEach((track) => track.stop()); return; }
       stream.current = media;
-      await requestContinuousFocus(media.getVideoTracks()[0]);
+      await configureRearCamera(media.getVideoTracks()[0]);
       if (request !== generation.current) { media.getTracks().forEach((track) => track.stop()); return; }
-      if (video.current) { video.current.srcObject = media; await video.current.play(); }
+      if (video.current) {
+        video.current.srcObject = media; await video.current.play();
+        if(request===generation.current && process.env.NODE_ENV === "development")console.debug("KYC camera source",cameraDiagnostic(video.current,media.getVideoTracks()[0]));
+      }
     } catch { if (request === generation.current) { stop(); setMessage("Camera unavailable. Allow camera access on HTTPS and retry."); } }
   };
   useEffect(() => {
@@ -54,13 +53,13 @@ export default function KycCameraCapture({ disabled, documentTypes, onCapture, o
     const interval = setInterval(() => {
       const v = video.current;
       if (!v?.videoWidth || !stream.current || busy) return;
-      const raw=inspect(frame(v,480),v,true);
+      const raw=inspect(frame(v,ANALYSIS_WIDTH),v,true);
       const result=retainDocument(lastDocument.current,raw);lastDocument.current=result;
       stable.current=advanceScanner(stable.current,{...raw,error:raw.present?"":raw.error});
       if(stable.current.count<2)focusSince.current=Date.now();
       let checked=result;
       if(!result.held && stable.current.ready) {
-        const detail=inspect(frame(v,960),v);
+        const detail=inspect(frame(v,DETAIL_WIDTH),v);
         checked=detail.present?detail:{...result,error:"Hold steady for focus"};
       }
       checked=focusGuidance(checked,focusSince.current,Date.now());
@@ -78,14 +77,14 @@ export default function KycCameraCapture({ disabled, documentTypes, onCapture, o
     setBusy(true); setMessage("Checking image...");
     try {
       const canvas=frame(v);
-      const result=inspect(frame(v,960),v);
+      const result=inspect(frame(v,DETAIL_WIDTH),v);
       const {bounds,rotation}=result;
       const error=documentGuidance(result);
-      const fresh=inspect(frame(v,480),v,true);
+      const fresh=inspect(frame(v,ANALYSIS_WIDTH),v,true);
       stable.current=advanceScanner(stable.current,{...fresh,error});
       if(error || !stable.current.ready) {setDetected(false);setOutline(current=>current?{...current,color:"#f59e0b"}:null);setMessage(error || "Hold steady");return;}
       const cropped = document.createElement("canvas");
-      cropped.width = Math.round(canvas.width*bounds.width); cropped.height = Math.round(canvas.height*bounds.height);
+      cropped.width = Math.floor(canvas.width*bounds.width); cropped.height = Math.floor(canvas.height*bounds.height);
       cropped.getContext("2d").drawImage(canvas,canvas.width*bounds.x,canvas.height*bounds.y,cropped.width,cropped.height,0,0,cropped.width,cropped.height);
       let processed = cropped;
       if (rotation) {
@@ -96,7 +95,7 @@ export default function KycCameraCapture({ disabled, documentTypes, onCapture, o
         context.translate(adjusted.width/2,adjusted.height/2);context.rotate(angle);context.drawImage(cropped,-cropped.width/2,-cropped.height/2);processed=adjusted;
       }
       const request = generation.current;
-      const blob = await new Promise((resolve) => processed.toBlob(resolve, "image/jpeg", 0.9));
+      const blob = await encodeDocumentJpeg(processed);
       if (request !== generation.current) return;
       if (!blob || blob.size > 10 * 1024 * 1024) { setMessage("Retake: image is too large"); return; }
       setPreview({ blob, url: URL.createObjectURL(blob), checked: true, documentType }); stop(); setMessage("Captured. Process the document to read and review details.");
