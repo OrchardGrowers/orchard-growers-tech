@@ -14,6 +14,7 @@ import { trackKycSubmitted } from "../services/analytics";
 import KycCameraCapture from "../components/KycCameraCapture";
 import BackHomeButton from "../components/BackHomeButton";
 import VerificationFeedback from "../components/VerificationFeedback";
+import PostRegistrationWelcomeNotice from "../components/PostRegistrationWelcomeNotice";
 import { getKycStatusLabel, getProfileTypes } from "../utils/auth";
 import {
   prepareUploadFile,
@@ -371,6 +372,7 @@ export default function Kyc() {
   const [message, setMessage] = useState("");
   const [messageIsError, setMessageIsError] = useState(false);
   const [showSubmissionSuccess, setShowSubmissionSuccess] = useState(false);
+  const [showKycWelcomeNotice, setShowKycWelcomeNotice] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
   const [loading, setLoading] = useState(false);
   const [uploadingLabel, setUploadingLabel] = useState("");
@@ -433,12 +435,12 @@ export default function Kyc() {
   }, []);
 
   useEffect(() => {
-    if (!showSubmissionSuccess) return undefined;
+    if (!showSubmissionSuccess || showKycWelcomeNotice) return undefined;
     const redirectTimer = window.setTimeout(() => {
       navigate("/", { replace: true });
     }, 5000);
     return () => window.clearTimeout(redirectTimer);
-  }, [navigate, showSubmissionSuccess]);
+  }, [navigate, showKycWelcomeNotice, showSubmissionSuccess]);
 
   useEffect(() => {
     const loadKyc = async () => {
@@ -883,6 +885,9 @@ export default function Kyc() {
         setMessage("Correction submitted. Waiting for verification.");
       } else {
         setShowSubmissionSuccess(true);
+        if (endpoint === "/kyc/submit") {
+          setShowKycWelcomeNotice(true);
+        }
       }
       localStorage.removeItem(
         `efruitmandiKycDraft:${currentUserId || getCurrentStoredUserId() || "guest"}:${form.roleType}`,
@@ -1401,7 +1406,13 @@ export default function Kyc() {
         isKeyboardOpen={isKeyboardOpen}
         onSubmit={(event) => submitKyc(event)}
       />}
-      {showSubmissionSuccess && (
+      {showKycWelcomeNotice && (
+        <PostRegistrationWelcomeNotice
+          role={form.roleType}
+          onClose={() => setShowKycWelcomeNotice(false)}
+        />
+      )}
+      {showSubmissionSuccess && !showKycWelcomeNotice && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 px-4">
           <div
             role="status"

@@ -49,6 +49,9 @@ export default function PostRegistrationWelcomeNotice({ role, onClose }) {
         <div className="grid gap-3 px-4 py-4 sm:grid-cols-2 sm:gap-4 sm:px-7 sm:py-6">
           <section lang="en" className="rounded-xl border border-green-100 bg-green-50/70 p-4 sm:p-5">
             <p className="text-xs font-black uppercase tracking-wider text-green-800">English</p>
+            <p className="mt-2 text-sm font-extrabold leading-6 text-green-900 sm:text-base sm:leading-7">
+              Welcome to eFruitMandi! Your KYC review may take approximately 24 hours.
+            </p>
             <p className="mt-2 text-sm leading-6 text-gray-800 sm:text-base sm:leading-7">
               Public live trading for the general public has not launched yet. We’ll notify you when it becomes available. Until then, explore price discovery, market prices and APMC rates, and complete your profile.
             </p>
@@ -63,6 +66,9 @@ export default function PostRegistrationWelcomeNotice({ role, onClose }) {
 
           <section lang="hi" className="rounded-xl border border-orange-100 bg-orange-50/60 p-4 sm:p-5">
             <p className="text-xs font-black uppercase tracking-wider text-orange-800">हिन्दी</p>
+            <p className="mt-2 text-sm font-extrabold leading-6 text-orange-900 sm:text-base sm:leading-7">
+              eFruitMandi में आपका स्वागत है! आपकी KYC की जाँच पूरी होने में लगभग 24 घंटे लग सकते हैं।
+            </p>
             <p className="mt-2 text-sm leading-6 text-gray-800 sm:text-base sm:leading-7">
               आम जनता के लिए लाइव फल व्यापार अभी शुरू नहीं हुआ है। शुरू होते ही हम आपको सूचना देंगे। तब तक मूल्य खोज, बाज़ार भाव और APMC मंडी दरें देखें और अपनी प्रोफ़ाइल पूरी करें।
             </p>
