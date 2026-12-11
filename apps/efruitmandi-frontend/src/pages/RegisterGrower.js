@@ -11,6 +11,7 @@ import {
 import API from "../services/api";
 import AuthBrandShell from "../components/AuthBrandShell";
 import SEO from "../components/SEO";
+import PostRegistrationWelcomeNotice from "../components/PostRegistrationWelcomeNotice";
 import { trackGrowerRegistration } from "../services/analytics";
 import {
   getEfruitMandiWidgetId,
@@ -31,7 +32,8 @@ export default function RegisterGrower() {
   const returnTo = location.state?.from || "/profile-dashboard";
   const isAuthenticated = Boolean(localStorage.getItem("accessToken"));
   const currentUser = getCurrentUser();
-  const isUpdate = hasGrowerProfile(currentUser);
+  const hasKnownGrowerProfile = hasGrowerProfile(currentUser);
+  const isUpdate = hasKnownGrowerProfile;
   const savedContact = currentUser.contact || currentUser.phone || "";
   const [form, setForm] = useState({
     orchardName: currentUser.orchardName || "",
@@ -50,6 +52,9 @@ export default function RegisterGrower() {
       : true,
   });
   const [loading, setLoading] = useState(false);
+  const [profileCheckComplete, setProfileCheckComplete] = useState(false);
+  const [existingGrowerProfile, setExistingGrowerProfile] = useState(hasKnownGrowerProfile);
+  const [showWelcomeNotice, setShowWelcomeNotice] = useState(false);
   const [otp, setOtp] = useState("");
   const [otpReqId, setOtpReqId] = useState("");
   const [otpSent, setOtpSent] = useState(false);
@@ -65,18 +70,30 @@ export default function RegisterGrower() {
   const [message, setMessage] = useState("");
 
   useEffect(() => {
-    if (isAuthenticated) return undefined;
-    navigate("/profile", {
-      replace: true,
-      state: {
-        mode: "login",
-        from: returnTo,
-        requiredProfile: "grower",
-        message: LOGIN_REQUIRED_MESSAGE,
-      },
-    });
+    if (!isAuthenticated) {
+      navigate("/profile", {
+        replace: true,
+        state: {
+          mode: "login",
+          from: returnTo,
+          requiredProfile: "grower",
+          message: LOGIN_REQUIRED_MESSAGE,
+        },
+      });
+      return undefined;
+    }
+
+    API.get("/user/profile")
+      .then((res) => {
+        const latestUser = res.data || getCurrentUser();
+        setExistingGrowerProfile(
+          hasKnownGrowerProfile || hasGrowerProfile(latestUser),
+        );
+        setProfileCheckComplete(true);
+      })
+      .catch(() => {});
     return undefined;
-  }, [isAuthenticated, navigate, returnTo]);
+  }, [hasKnownGrowerProfile, isAuthenticated, navigate, returnTo]);
 
   const updateForm = (field, value) => {
     setForm({ ...form, [field]: value });
@@ -232,7 +249,11 @@ export default function RegisterGrower() {
 
       localStorage.setItem("user", JSON.stringify(res.data.user));
       trackGrowerRegistration();
-      navigate(returnTo);
+      if (!isUpdate && profileCheckComplete && !existingGrowerProfile) {
+        setShowWelcomeNotice(true);
+      } else {
+        navigate(returnTo);
+      }
     } catch (err) {
       setMessage(err.response?.data?.msg || "Grower registration failed.");
     } finally {
@@ -394,6 +415,15 @@ export default function RegisterGrower() {
         </button>
       </form>
       </AuthBrandShell>
+      {showWelcomeNotice && (
+        <PostRegistrationWelcomeNotice
+          role="grower"
+          onClose={() => {
+            setShowWelcomeNotice(false);
+            navigate(returnTo);
+          }}
+        />
+      )}
     </>
   );
 }

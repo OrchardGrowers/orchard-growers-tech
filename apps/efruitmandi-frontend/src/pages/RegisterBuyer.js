@@ -13,6 +13,7 @@ import {
 import API from "../services/api";
 import AuthBrandShell from "../components/AuthBrandShell";
 import SEO from "../components/SEO";
+import PostRegistrationWelcomeNotice from "../components/PostRegistrationWelcomeNotice";
 import { trackBuyerRegistration } from "../services/analytics";
 import {
   getEfruitMandiWidgetId,
@@ -55,6 +56,8 @@ export default function RegisterBuyer() {
       : true,
   });
   const [loading, setLoading] = useState(false);
+  const [profileCheckComplete, setProfileCheckComplete] = useState(false);
+  const [showWelcomeNotice, setShowWelcomeNotice] = useState(false);
   const [otp, setOtp] = useState("");
   const [otpReqId, setOtpReqId] = useState("");
   const [otpSent, setOtpSent] = useState(false);
@@ -109,6 +112,7 @@ export default function RegisterBuyer() {
         if (hasBuyerProfile(latestUser) && latestContact) {
           setVerifiedPhone(latestContact);
         }
+        setProfileCheckComplete(true);
       })
       .catch(() => {});
   }, [isAuthenticated, navigate, returnTo]);
@@ -275,7 +279,11 @@ export default function RegisterBuyer() {
 
       localStorage.setItem("user", JSON.stringify(res.data.user));
       trackBuyerRegistration();
-      navigate(returnTo);
+      if (!isUpdate && profileCheckComplete) {
+        setShowWelcomeNotice(true);
+      } else {
+        navigate(returnTo);
+      }
     } catch (err) {
       setMessage(err.response?.data?.msg || "Buyer registration failed.");
     } finally {
@@ -447,6 +455,15 @@ export default function RegisterBuyer() {
         </button>
       </form>
       </AuthBrandShell>
+      {showWelcomeNotice && (
+        <PostRegistrationWelcomeNotice
+          role="buyer"
+          onClose={() => {
+            setShowWelcomeNotice(false);
+            navigate(returnTo);
+          }}
+        />
+      )}
     </>
   );
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { FaIdCard, FaMapMarkerAlt, FaPhoneAlt, FaTruck } from "react-icons/fa";
 import API from "../services/api";
+import PostRegistrationWelcomeNotice from "../components/PostRegistrationWelcomeNotice";
 import { trackLogisticsRegistration } from "../services/analytics";
 import { getCurrentUser, hasBuyerProfile, hasDriverProfile } from "../utils/auth";
 
@@ -10,6 +11,7 @@ export default function RegisterDriver() {
   const assignmentToken = new URLSearchParams(window.location.search).get("assignment") || "";
   const currentUser = getCurrentUser();
   const [accountUser, setAccountUser] = useState(currentUser);
+  const [profileCheckComplete, setProfileCheckComplete] = useState(false);
   const isUpdate = hasDriverProfile(accountUser);
   const hasBlockedBuyerProfile = hasBuyerProfile(accountUser);
   const [form, setForm] = useState({
@@ -29,6 +31,7 @@ export default function RegisterDriver() {
   });
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
+  const [showWelcomeNotice, setShowWelcomeNotice] = useState(false);
 
   useEffect(() => {
     API.get("/user/profile")
@@ -36,6 +39,7 @@ export default function RegisterDriver() {
         const latestUser = res.data || currentUser;
         setAccountUser(latestUser);
         localStorage.setItem("user", JSON.stringify(latestUser));
+        setProfileCheckComplete(true);
       })
       .catch(() => {});
   }, []);
@@ -80,7 +84,11 @@ export default function RegisterDriver() {
 
       localStorage.setItem("user", JSON.stringify(res.data.user));
       trackLogisticsRegistration();
-      navigate("/delivery");
+      if (!isUpdate && profileCheckComplete) {
+        setShowWelcomeNotice(true);
+      } else {
+        navigate("/delivery");
+      }
     } catch (err) {
       setMessage(err.response?.data?.msg || "Driver registration failed.");
     } finally {
@@ -220,6 +228,15 @@ export default function RegisterDriver() {
           </button>
         </form>
       </div>
+      {showWelcomeNotice && (
+        <PostRegistrationWelcomeNotice
+          role="driver"
+          onClose={() => {
+            setShowWelcomeNotice(false);
+            navigate("/delivery");
+          }}
+        />
+      )}
     </div>
   );
 }
