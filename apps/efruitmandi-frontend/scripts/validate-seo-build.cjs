@@ -21,15 +21,20 @@ function validateBuild(buildDir, sitemapXml, config, robots, dynamicPages = new 
     const file = require("node:path").join(buildDir, route, "index.html");
     const isLot = /^\/lots\/[^/]+$/.test(route);
     const publicRoute = /^\/(growers|buyers|mandi-rates)\/[^/]+$/.test(route);
-    const isDynamic = isLot || publicRoute;
+    const hubRoute = route === "/fruit-growers/apple" || route === "/fruits/avocado";
+    const isDynamic = isLot || publicRoute || hubRoute;
     const dynamic = isDynamic && dynamicPages.get(route);
     const rule = isLot ? ["/lots/:id", "/api/lot?id=:id"] : publicRoute ? {
       growers: ["/growers/:slug", "/api/public-page?path=/growers/:slug"],
       buyers: ["/buyers/:slug", "/api/public-page?path=/buyers/:slug"],
       "mandi-rates": ["/mandi-rates/:commoditySlug", "/api/public-page?path=/mandi-rates/:commoditySlug"],
-    }[route.split("/")[1]] : null;
+    }[route.split("/")[1]] : route === "/fruit-growers/apple"
+      ? ["/fruit-growers/apple", "/api/public-page?path=/fruit-growers/apple"]
+      : route === "/fruits/avocado"
+        ? ["/fruits/:fruitSlug", "/api/public-page?path=/fruits/:fruitSlug"]
+        : null;
     if (isDynamic && (existsSync(file) || !config.rewrites.some((r) => r.source === rule[0] && r.destination === rule[1]))) failures.push({url, errors:["Public page must use live HTTP handler without a static snapshot"]});
-    if (route === "/search" || /^\/fruits\/[^/]+$/.test(route)) failures.push({url, errors:["Search and legacy fruit routes must not be in the sitemap"]});
+    if (route === "/search" || (/^\/fruits\/[^/]+$/.test(route) && route !== "/fruits/avocado")) failures.push({url, errors:["Search and legacy fruit routes must not be in the sitemap"]});
     const redirect = config.redirects.find((r) => r.source === route);
     const headers = config.headers.filter((r) => {
       try { return new RegExp("^" + r.source + "$").test(route); } catch { return false; }
@@ -55,7 +60,7 @@ async function loadDynamicPublicPages(sitemapXml, template, options = {}) {
   await Promise.all(Array.from({ length: 5 }, async () => {
     while (next < urls.length) {
       const url = urls[next++];
-      if (url.origin === SITE_URL && /^\/(growers|buyers|mandi-rates)\/[^/]+$/.test(url.pathname)) {
+      if (url.origin === SITE_URL && (/^\/(growers|buyers|mandi-rates)\/[^/]+$/.test(url.pathname) || url.pathname === "/fruit-growers/apple" || url.pathname === "/fruits/avocado")) {
         pages.set(url.pathname, await getPublicPageResponse(url.pathname, { template, ...options }));
       }
     }

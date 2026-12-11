@@ -1,4 +1,4 @@
-import { Link, useParams } from "react-router-dom";
+import { Link, Navigate, useParams } from "react-router-dom";
 import SEO from "../components/SEO";
 import { buildBreadcrumbSchema, buildCollectionPageSchema, buildFAQSchema } from "../utils/schemaGenerators";
 import { fruitLotsContent } from "../data/fruitLotsContent";
@@ -6,6 +6,8 @@ import { fruitLotsContent } from "../data/fruitLotsContent";
 export default function FruitLotsPage() {
   const { fruitSlug } = useParams();
   const fruit = fruitLotsContent[fruitSlug];
+
+  if (fruitSlug === "avocado") return <Navigate to="/fruits/avocado" replace />;
 
   if (!fruit) {
     return (

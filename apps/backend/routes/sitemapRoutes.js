@@ -6,7 +6,7 @@ import {
   buildPublicFruitDiscovery,
   buildPublicProfileQuery,
 } from "../controllers/userController.js";
-import { FRUIT_ENTITIES } from "../../../packages/shared-config/fruitSearch.mjs";
+import { FRUIT_ENTITIES, normalizeSearchText } from "../../../packages/shared-config/fruitSearch.mjs";
 import { getAvailableMandiFruitSlugs } from "../services/mandiRateService.js";
 import { canAccessLotDetail } from "../services/publicLotAccessService.js";
 import { isOrderCompletedForMarketplace } from "../services/dealLifecycleService.js";
@@ -36,9 +36,9 @@ function hasSafePublicSlug(slug = "") {
 }
 
 const CURATED_FRUIT_LOT_SLUGS = [
-  ...new Set(FRUIT_ENTITIES.map((fruit) => fruit.slug).filter(hasSafePublicSlug)),
+  ...new Set(FRUIT_ENTITIES.map((fruit) => fruit.slug).filter((slug) => slug !== "avocado" && hasSafePublicSlug(slug))),
 ];
-const SUPPORTED_FRUIT_SLUGS = new Set(CURATED_FRUIT_LOT_SLUGS);
+const SUPPORTED_FRUIT_SLUGS = new Set(FRUIT_ENTITIES.map((fruit) => fruit.slug).filter(hasSafePublicSlug));
 
 export function buildMandiRateSitemapEntries(availableSlugs = []) {
   const safeSlugs = [...new Set(
@@ -103,7 +103,6 @@ router.get("/sitemap.xml", async (req, res) => {
     const staticUrls = [
       { loc: "/", changefreq: "daily", priority: "1.0" },
       { loc: "/auctions", changefreq: "hourly", priority: "0.9" },
-      { loc: "/growers", changefreq: "daily", priority: "0.8" },
       { loc: "/about", changefreq: "monthly", priority: "0.7" },
       { loc: "/our-story", changefreq: "monthly", priority: "0.6" },
       { loc: "/vision-mission", changefreq: "monthly", priority: "0.6" },
@@ -116,6 +115,7 @@ router.get("/sitemap.xml", async (req, res) => {
       { loc: "/blog", changefreq: "weekly", priority: "0.7" },
       { loc: "/blog/fruit-buyers/apple", changefreq: "monthly", priority: "0.7" },
       { loc: "/blog/fruit-growers/apple", changefreq: "monthly", priority: "0.7" },
+      { loc: "/fruit-growers/apple", changefreq: "weekly", priority: "0.8" },
       { loc: "/blog/fruit-transport", changefreq: "monthly", priority: "0.7" },
       { loc: "/blog/market-price/apple", changefreq: "daily", priority: "0.7" },
       { loc: "/privacy-policy", changefreq: "monthly", priority: "0.5" },
@@ -162,11 +162,14 @@ router.get("/sitemap.xml", async (req, res) => {
         inventoryType: { $ne: "raw_material" },
         $or: [{ createdSource: "grower" }, { "gradeLots.0": { $exists: true } }],
       })
-        .select("_id createdSource inventoryType status active auctionEndTime endTime updatedAt createdAt")
+        .select("_id fruitName createdSource inventoryType status active auctionEndTime endTime updatedAt createdAt")
         .sort({ updatedAt: -1, createdAt: -1 })
         .limit(5000)
         .lean(),
     ]);
+    if (growerProfiles.length > 0) {
+      staticUrls.push({ loc: "/growers", changefreq: "daily", priority: "0.8" });
+    }
     staticUrls.push(...buildMandiRateSitemapEntries(availableMandiSlugs).slice(1));
 
     const publicLotIds = publicLotCandidates.map((lot) => lot._id).filter(Boolean);
@@ -194,11 +197,28 @@ router.get("/sitemap.xml", async (req, res) => {
       ...getPublicLocationUrls(buyerProfiles, "buyer"),
     ];
     const fruitDiscovery = await buildPublicFruitDiscovery().catch(() => ({ fruits: [] }));
+    const avocado = FRUIT_ENTITIES.find((fruit) => fruit.slug === "avocado");
+    const discoveredAvocado = fruitDiscovery.fruits.find((fruit) =>
+      fruit.slug === avocado?.slug || avocado?.aliases.includes(
+        normalizeSearchText(String(fruit.name || "").replace(/\s+fruit$/i, ""))
+      )
+    );
+    const hasPublicAvocadoLot = publicLots.some((lot) => avocado?.aliases.includes(
+      normalizeSearchText(String(lot.fruitName || "").replace(/\s+fruit$/i, ""))
+    ));
+    const hasPublicAvocadoProfile = [
+      ...(discoveredAvocado?.growers || []),
+      ...(discoveredAvocado?.buyers || []),
+    ].some((profile) => hasSafePublicSlug(profile?.slug));
+    if (availableMandiSlugs.includes("avocado") || hasPublicAvocadoLot || hasPublicAvocadoProfile) {
+      staticUrls.push({ loc: "/fruits/avocado", changefreq: "daily", priority: "0.8" });
+    }
     staticUrls.push(...buildDataDependentDirectorySitemapEntries({ buyerProfiles, fruitDiscovery }));
     const fruitUrls = [];
     fruitDiscovery.fruits.forEach((fruit) => {
       if (!hasSafePublicSlug(fruit.slug)) return;
-      // Overview aliases redirect to curated /fruit-lots pages or return 404.
+      // Avocado's data-backed overview is listed at /fruits/avocado above; other
+      // overview aliases redirect to curated /fruit-lots pages or return 404.
       // Their canonical destinations are already listed above; eligible nested
       // discovery pages remain independent and indexable.
       if (fruit.growerCount >= 2) fruitUrls.push(`/fruits/${fruit.slug}/growers`);

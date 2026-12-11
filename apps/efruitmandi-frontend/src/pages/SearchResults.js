@@ -13,17 +13,23 @@ import {
 } from "../../../../packages/shared-config/fruitSearch.mjs";
 
 const SITE_URL = "https://www.efruitmandi.live";
+const fruitLandingPath = (slug) => slug === "apple" ? "/fruit-growers/apple" : slug === "avocado" ? "/fruits/avocado" : `/fruit-lots/${slug}`;
 
 const blogCards = [
   {
     title: "Apple Fruit Buyers",
-    url: "/fruit-buyers/apple",
+    url: "/blog/fruit-buyers/apple",
     description: "Find apple buyers, traders, commission agents, wholesalers and direct fruit market connections.",
   },
   {
     title: "Apple Growers Guide",
-    url: "/fruit-growers/apple",
+    url: "/blog/fruit-growers/apple",
     description: "Guide for apple growers to list fruit lots, connect with buyers and improve market reach.",
+  },
+  {
+    title: "Apple Marketplace and Public Lots",
+    url: "/fruit-growers/apple",
+    description: "Explore public Apple lots, associated grower and buyer profiles, and Apple guides on eFruitMandi.",
   },
   {
     title: "Apple Market Price & Trends",
@@ -174,9 +180,9 @@ export default function SearchResults() {
       Object.entries(fruits || {}).forEach(([fruitSlug, page]) => {
         const url =
           type === "buyers"
-            ? `/fruit-buyers/${fruitSlug}`
+            ? `/blog/fruit-buyers/${fruitSlug}`
             : type === "growers"
-              ? `/fruit-growers/${fruitSlug}`
+              ? `/blog/fruit-growers/${fruitSlug}`
               : type === "marketPrice"
                 ? `/blog/market-price/${fruitSlug}`
                 : "/fruit-transport";
@@ -275,7 +281,7 @@ export default function SearchResults() {
         _id: `fruit-${searchContext.fruit.slug}`,
         title: searchContext.fruit.name,
         subtitle: `Explore ${searchContext.fruit.name} fruit lots, live mandi rates, growers and buyers.`,
-        url: `/fruit-lots/${searchContext.fruit.slug}`,
+        url: fruitLandingPath(searchContext.fruit.slug),
         resultType: "fruit",
       };
     }

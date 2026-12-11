@@ -19,6 +19,7 @@ const loadProfile = () => import("./pages/Profile");
 const loadSearchResults = () => import("./pages/SearchResults");
 
 const FruitLotsPage = lazyWithRecovery(() => import("./pages/FruitLotsPage"));
+const FruitMarketHub = lazyWithRecovery(() => import("./pages/FruitMarketHub"));
 const NewsUpdatesPage = lazyWithRecovery(() => import("./pages/NewsUpdatesPage"));
 const BlogPage = lazyWithRecovery(() => import("./pages/BlogPage"));
 const MediaPage = lazyWithRecovery(() => import("./pages/MediaPage"));
@@ -286,6 +287,8 @@ function App() {
             <Route path="/fruits/:fruitSlug/growers" element={<PublicFruitDiscovery role="grower" />} />
             <Route path="/fruits/:fruitSlug/buyers" element={<PublicFruitDiscovery role="buyer" />} />
             <Route path="/fruits/:fruitSlug" element={<LegacyFruitRoute />} />
+            <Route path="/fruit-growers/apple" element={<FruitMarketHub fruitSlug="apple" />} />
+            <Route path="/fruits/avocado" element={<FruitMarketHub fruitSlug="avocado" />} />
             <Route path="/about" element={<PolicyPage type="about" />} />
             <Route path="/our-story" element={<PolicyPage type="story" />} />
             <Route path="/vision-mission" element={<PolicyPage type="visionMission" />} />

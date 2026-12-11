@@ -68,6 +68,7 @@ export default function MandiRates() {
   const selectedCommodity = commodity || slugCommodity;
   const selectedFruit = findFruitEntity(selectedCommodity || commoditySlug);
   const selectedFruitSlug = selectedFruit?.slug || slugify(selectedCommodity);
+  const relatedFruitPath = selectedFruitSlug === "apple" ? "/fruit-growers/apple" : selectedFruitSlug === "avocado" ? "/fruits/avocado" : `/fruit-lots/${selectedFruitSlug}`;
   const canonicalPath = selectedCommodity ? `/mandi-rates/${selectedFruitSlug}` : "/mandi-rates";
   const [initialRobots] = useState(() =>
     getInitialRobotsDirective(canonicalPath, commoditySlug ? "noindex,follow" : "index,follow")
@@ -258,7 +259,7 @@ export default function MandiRates() {
               All fruits
             </Link>
             <Link
-              to={`/fruit-lots/${findFruitEntity(selectedCommodity)?.slug || slugify(selectedCommodity)}`}
+              to={relatedFruitPath}
               className="inline-flex min-h-10 items-center rounded-full bg-white px-3 py-1.5 text-green-800 ring-1 ring-green-100"
             >
               {selectedCommodity} fruit lots

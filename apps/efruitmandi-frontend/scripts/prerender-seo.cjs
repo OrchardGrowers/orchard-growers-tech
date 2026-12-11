@@ -159,9 +159,11 @@ const getFruitLotRoutes = () => getFruitLotCategories().map(({ slug, name }) => 
   };
 });
 
+const publicFruitLandingPath = (slug) => slug === "apple" ? "/fruit-growers/apple" : slug === "avocado" ? "/fruits/avocado" : `/fruit-lots/${slug}`;
+
 const getPublicLinks = (categories) => [
   { href: "/auctions", label: "Fruit Lots Marketplace" },
-  ...categories.map(({ slug, name }) => ({ href: `/fruit-lots/${slug}`, label: `${name} Fruit Lots` })),
+  ...categories.map(({ slug, name }) => ({ href: publicFruitLandingPath(slug), label: `${name} Fruit Lots` })),
   { href: "/mandi-rates", label: "Mandi Rates" },
   { href: "/buyer-guide", label: "Buyer Guide" },
   { href: "/grower-guide", label: "Grower Guide" },
@@ -577,7 +579,135 @@ function renderPublicMandiFallback(meta) {
       <thead><tr><th>Market</th><th>District</th><th>State</th><th>Variety</th><th>Arrival date</th><th>Minimum</th><th>Modal</th><th>Maximum</th></tr></thead>
       <tbody>${rows}</tbody>
     </table><p>Source: AGMARKNET via data.gov.in.</p>
-    <nav><a href="/mandi-rates">All mandi rates</a> | <a href="/fruit-lots/${meta.fruitSlug}">${escapeHtml(meta.fruitName)} fruit lots</a></nav>
+    <nav><a href="/mandi-rates">All mandi rates</a> | <a href="${publicFruitLandingPath(meta.fruitSlug)}">${escapeHtml(meta.fruitName)} fruit lots</a></nav>
+  </main>`;
+}
+
+const FRUIT_HUBS = {
+  apple: {
+    path: "/fruit-growers/apple",
+    title: "Apple Growers, Public Lots and Guides in India | eFruitMandi",
+    description: "Explore public Apple fruit lots, eligible grower and associated buyer profiles, and published Apple guides on eFruitMandi.",
+    h1: "Apple Growers, Public Lots and Guides",
+    intro: "eFruitMandi helps apple growers list their Apple Fruit Lots online and connect with bulk fruit buyers across India.",
+  },
+  avocado: {
+    path: "/fruits/avocado",
+    title: "Avocado Lots, Public Profiles and Mandi Rates | eFruitMandi",
+    description: "Explore publicly available Avocado lots, associated public profiles, APMC arrival-rate records and published Avocado content when available.",
+    h1: "Avocado on eFruitMandi",
+    intro: "Browse public Avocado marketplace information and data-backed listings on eFruitMandi.",
+  },
+};
+
+async function getPublicFruitHubData(slug, fetchImpl = fetch) {
+  const config = FRUIT_HUBS[slug];
+  if (!config) return null;
+  const { FRUIT_ENTITIES, findFruitByCommodityName, normalizeSearchText } = await import("../../../packages/shared-config/fruitSearch.mjs");
+  const fruit = FRUIT_ENTITIES.find((item) => item.slug === slug);
+  if (!fruit) return null;
+  const readPublicJson = async (url) => {
+    const response = await fetchImpl(url, {
+      headers: { Accept: "application/json" }, cache: "no-store", redirect: "error",
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) throw new Error(`Public data request returned ${response.status}`);
+    return response.json();
+  };
+  const [lotsResult, discoveryResult, ratesResult, editorialResult] = await Promise.allSettled([
+    readPublicJson(`${API_BASE_URL}/products?platform=efruitmandi`),
+    readPublicJson(`${API_BASE_URL}/user/public-fruit-discovery`),
+    readPublicJson(`${API_BASE_URL}/mandi-rates?commodity=${encodeURIComponent(fruit.name)}`),
+    getEditorialRoutes(),
+  ]);
+  const normalizedFruit = (value) => normalizeSearchText(String(value || "").replace(/\s+fruit$/i, ""));
+  const validSource = (result, check) => result.status === "fulfilled" && check(result.value);
+  const lotsReady = validSource(lotsResult, Array.isArray);
+  const discoveryReady = validSource(discoveryResult, (value) => Array.isArray(value?.fruits));
+  const ratesReady = validSource(ratesResult, (value) => Array.isArray(value?.records));
+  const lots = lotsReady ? lotsResult.value.filter((item) =>
+    item?.createdSource !== "admin-panel" && fruit.aliases.includes(normalizedFruit(item?.fruitName))
+  ) : [];
+  const discoveryFruit = discoveryReady
+    ? discoveryResult.value.fruits.find((item) => item.slug === slug || fruit.aliases.includes(normalizedFruit(item.name))) || null
+    : null;
+  const rates = ratesReady ? ratesResult.value.records.filter((record) =>
+    findFruitByCommodityName(record.commodity || record.fruit)?.slug === slug
+  ) : [];
+  const articles = editorialResult.status === "fulfilled"
+    ? editorialResult.value.filter((item) => item.path.endsWith(`/${slug}`) && item.path.startsWith("/blog/"))
+    : [];
+  const profiles = [
+    ...(discoveryFruit?.growers || []),
+    ...(discoveryFruit?.buyers || []),
+  ].filter((profile) => /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(String(profile.slug || "")));
+  return {
+    lots: { status: lotsReady ? "ready" : "error", data: lots },
+    discovery: { status: discoveryReady ? "ready" : "error", data: discoveryFruit },
+    rates: { status: ratesReady ? "ready" : "error", data: rates },
+    articles: { status: editorialResult.status === "fulfilled" ? "ready" : "error", data: articles },
+    hasContent: Boolean(lots.length || profiles.length || rates.length || articles.length),
+    allPublicDataSourcesFailed: !lotsReady && !discoveryReady && !ratesReady,
+    allSourcesReady: lotsReady && discoveryReady && ratesReady && editorialResult.status === "fulfilled",
+  };
+}
+
+async function getPublicFruitHubMeta(slug, data) {
+  const config = FRUIT_HUBS[slug];
+  if (!config || !data) return null;
+  const indexable = data.hasContent;
+  return { ...config, robots: indexable ? "index,follow" : "noindex,follow" };
+}
+
+function renderPublicFruitHubFallback(meta, data) {
+  const fruitName = meta.path.endsWith("/apple") ? "Apple" : "Avocado";
+  const searchPath = `/search?q=${encodeURIComponent(fruitName)}`;
+  const empty = (source, label) => data[source].status === "error"
+    ? `<p>Public ${label} could not be loaded right now.</p>`
+    : `<p>No public ${label} are available at this time.</p>`;
+  const products = data.lots.data;
+  const renderLots = (items) => items.length ? `<ul>${items.map((item) => {
+    const id = String(item._id || item.id || "");
+    const rawStatus = String(item.status || "").trim().toUpperCase();
+    const status = item.historical ? "Ended" : ({ AVAILABLE: "Available", SCHEDULED: "Scheduled", IN_AUCTION: "In auction" })[rawStatus] || rawStatus.replace(/_/g, " ") || "Status unavailable";
+    const details = [item.variety, item.location].filter(Boolean).map(escapeHtml).join(" · ");
+    const title = escapeHtml(item.title || `${fruitName} lot`);
+    const titleMarkup = id ? `<a href="/lots/${encodeURIComponent(id)}">${title}</a>` : `<strong>${title}</strong>`;
+    return `<li>${titleMarkup}${details ? `<p>${details}</p>` : ""}<p>Status: ${escapeHtml(status)}</p></li>`;
+  }).join("")}</ul>` : empty("lots", `${fruitName} lots`);
+  const profiles = [
+    ...(data.discovery.data?.growers || []).map((profile) => ({ ...profile, role: "grower" })),
+    ...(data.discovery.data?.buyers || []).map((profile) => ({ ...profile, role: "buyer" })),
+  ].filter((profile) => /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(String(profile.slug || "")));
+  const profileContent = profiles.length ? `<ul>${profiles.map((profile) => {
+    const rolePath = profile.role === "grower" ? "growers" : "buyers";
+    const name = profile.companyName || profile.orchardName || profile.businessName || profile.name || `Public ${profile.role} profile`;
+    const label = profile.role === "grower" ? "Grower" : /trader/i.test(String(profile.businessType || "")) ? "Trader (buyer profile)" : "Buyer";
+    return `<li><a href="/${rolePath}/${encodeURIComponent(profile.slug)}">${escapeHtml(name)}</a> — ${escapeHtml(label)}${profile.state ? ` · ${escapeHtml(profile.state)}` : ""}</li>`;
+  }).join("")}</ul>` : data.discovery.status === "error"
+    ? "<p>Public associated profiles could not be loaded right now.</p>"
+    : `<p>No eligible public growers or associated buyers are available for ${fruitName} right now.</p>`;
+  const ratesContent = data.rates.data.length ? `<ul>${data.rates.data.slice(0, 30).map((record) => {
+    const modal = record.modalPriceKg ?? (record.modalPrice == null ? null : Number(record.modalPrice) / 100);
+    const price = modal !== null && modal !== undefined && modal !== "" && Number.isFinite(Number(modal)) ? `₹${Number(modal).toLocaleString("en-IN", { maximumFractionDigits: 2 })} per kg` : "Price not provided";
+    const date = record.arrivalDate && !Number.isNaN(new Date(record.arrivalDate).getTime()) ? new Date(record.arrivalDate).toISOString().slice(0, 10) : "Date unavailable";
+    return `<li>${escapeHtml([record.market || record.mandi, record.district, record.state].filter(Boolean).join(", ") || "Market not specified")} · Arrival ${escapeHtml(date)} · Modal ${escapeHtml(price)}</li>`;
+  }).join("")}</ul>` : empty("rates", `${fruitName} mandi-rate records`);
+  const articleContent = data.articles.data.length ? `<ul>${data.articles.data.map((article) => `<li><a href="${escapeHtml(article.path)}">${escapeHtml(article.h1 || article.title)}</a><p>${escapeHtml(article.body || article.description)}</p></li>`).join("")}</ul>`
+    : data.articles.status === "error" ? "<p>Published fruit guides could not be loaded right now.</p>" : `<p>No published ${fruitName}-specific blog content is currently available.</p>`;
+  const currentProducts = products.filter((item) => !item.historical);
+  const endedProducts = products.filter((item) => item.historical);
+  const lotContent = products.length
+    ? `${currentProducts.length ? renderLots(currentProducts) : endedProducts.length ? "<p>No current public listings are available. Ended listings are shown below.</p>" : ""}${endedProducts.length ? `<h3>Public ended lots</h3>${renderLots(endedProducts)}` : ""}`
+    : renderLots([]);
+  return `<main style="padding:32px;font-family:Arial,sans-serif;line-height:1.6">
+    <h1>${escapeHtml(meta.h1)}</h1><p>${escapeHtml(meta.description)}</p><p>${escapeHtml(meta.intro)}</p>
+    <nav><a href="${searchPath}">Search ${fruitName} lots and marketplace results</a> · <a href="/auctions">Browse public lots</a> · <a href="/mandi-rates">Browse mandi rates</a></nav>
+    <section><h2>Public lots and consignments</h2>${lotContent}</section>
+    <section><h2>Associated public growers and buyers</h2>${profileContent}</section>
+    <section><h2>${fruitName} mandi arrival rates</h2>${ratesContent}</section>
+    <section><h2>Published ${fruitName} content</h2>${articleContent}</section>
+    ${!data.hasContent && data.allSourcesReady ? `<p>No matching public ${fruitName} records or published ${fruitName} articles are available right now. <a href="${searchPath}">Search ${fruitName} listings</a>.</p>` : ""}
   </main>`;
 }
 
@@ -1027,8 +1157,8 @@ function getFruitPrerenderMetas(discovery) {
   });
   const safeSlug = (slug) => typeof slug === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug);
   const fruits = (Array.isArray(discovery?.fruits) ? discovery.fruits : []).filter((fruit) => safeSlug(fruit?.slug));
-  const replacements = fruits.filter((fruit) => getFruitLotCategories().some((entry) => entry.slug === fruit.slug));
-  if (replacements.length) metas.push(makeMeta("/fruits", "Fruits Traded on eFruitMandi", "Explore fruits publicly listed on eFruitMandi. Discover fruit lots, eligible growers, orchards, buyers and traders across India.", replacements.map((fruit) => ({ name: fruit.name, path: `/fruit-lots/${fruit.slug}` }))));
+  const replacements = fruits.filter((fruit) => fruit.slug === "avocado" || getFruitLotCategories().some((entry) => entry.slug === fruit.slug));
+  if (replacements.length) metas.push(makeMeta("/fruits", "Fruits Traded on eFruitMandi", "Explore fruits publicly listed on eFruitMandi. Discover fruit lots, eligible growers, orchards, buyers and traders across India.", replacements.map((fruit) => ({ name: fruit.name, path: publicFruitLandingPath(fruit.slug) }))));
   fruits.forEach((fruit) => {
     [["grower", "Growers and Orchards"], ["buyer", "Buyers and Traders"]].forEach(([role, label]) => {
       const profiles = fruit[`${role}s`] || [];
@@ -1139,12 +1269,13 @@ function renderNotFoundPage(baseHtml, { lot = false, temporary = false } = {}) {
 async function validateFruitRedirects(outputDir) {
   const { FRUIT_ENTITIES } = await import("../../../packages/shared-config/fruitSearch.mjs");
   const { inspectHtml, validateIndexable } = require("./validate-seo.cjs");
-  for (const { slug } of FRUIT_ENTITIES) {
+  const fruitLotDestinations = FRUIT_ENTITIES.filter(({ slug }) => slug !== "avocado");
+  for (const { slug } of fruitLotDestinations) {
     const html = fs.readFileSync(path.join(outputDir, "fruit-lots", slug, "index.html"), "utf8");
     const errors = validateIndexable({ url: `${SITE_URL}/fruit-lots/${slug}`, status: 200, meta: inspectHtml(html) });
     if (errors.length) throw new Error(`Invalid fruit redirect destination ${slug}: ${errors.join(", ")}`);
   }
-  return FRUIT_ENTITIES.length;
+  return fruitLotDestinations.length;
 }
 
 async function prerenderAll() {
@@ -1183,7 +1314,7 @@ async function prerenderAll() {
   console.log("prerender-seo: validated " + count + " sitemap URLs against generated HTML");
 }
 
-module.exports = { fetchAvailableMandiSlugs, fetchPublicFruitDiscovery, fetchPublicProfiles, getEditorialRoutes, renderNotFoundPage, staticRoutes, getFruitLotRoutes, getMandiFruit, buildHomepageSchema, replaceHeadTags, replaceProfileHeadTags, replaceRootContent, getPublicProfileMeta, getPublicDirectoryMeta, getPublicLocationMetas, getFruitPrerenderMetas, getPublicLotMeta, renderFallback, renderPublicProfileFallback, renderPublicDirectoryFallback, renderPublicLotFallback, prerenderAll };
+module.exports = { fetchAvailableMandiSlugs, fetchPublicFruitDiscovery, fetchPublicProfiles, getEditorialRoutes, getPublicFruitHubData, getPublicFruitHubMeta, renderPublicFruitHubFallback, renderNotFoundPage, staticRoutes, getFruitLotRoutes, getMandiFruit, buildHomepageSchema, replaceHeadTags, replaceProfileHeadTags, replaceRootContent, getPublicProfileMeta, getPublicDirectoryMeta, getPublicLocationMetas, getFruitPrerenderMetas, getPublicLotMeta, renderFallback, renderPublicProfileFallback, renderPublicDirectoryFallback, renderPublicLotFallback, prerenderAll };
 Object.defineProperty(module.exports, "routes", { enumerable: true, get: getRoutes });
 module.exports.API_BASE_URL = API_BASE_URL;
 module.exports.getPublicMandiMeta = getPublicMandiMeta;

@@ -4,6 +4,7 @@ const {
   API_BASE_URL, staticRoutes, getMandiFruit, getPublicProfileMeta, getPublicMandiMeta,
   replaceProfileHeadTags, replaceRootContent, renderFallback,
   renderPublicProfileFallback, renderPublicMandiFallback, renderNotFoundPage,
+  getPublicFruitHubData, getPublicFruitHubMeta, renderPublicFruitHubFallback,
 } = require("../scripts/prerender-seo.cjs");
 
 const SITE_URL = "https://www.efruitmandi.live";
@@ -55,6 +56,21 @@ async function getPublicPageResponse(route, {
     const { FRUIT_ENTITIES } = await import("../../../packages/shared-config/fruitSearch.mjs");
     return render(meta, renderFallback(meta, FRUIT_ENTITIES));
   }
+
+  const fruitHub = pathname === "/fruit-growers/apple" ? "apple" : pathname === "/fruits/avocado" ? "avocado" : null;
+  if (fruitHub) {
+    try {
+      const data = await getPublicFruitHubData(fruitHub, fetchImpl);
+      if (data?.allPublicDataSourcesFailed && !data.hasContent) return unavailable(503);
+      const meta = await getPublicFruitHubMeta(fruitHub, data);
+      if (!meta) return unavailable();
+      return render(meta, renderPublicFruitHubFallback(meta, data));
+    } catch {
+      return unavailable(503);
+    }
+  }
+
+  if (pathname === "/fruit-lots/avocado") return redirect("/fruits/avocado");
 
   const fruit = /^\/fruits\/([^/]+)$/.exec(pathname);
   if (fruit) {

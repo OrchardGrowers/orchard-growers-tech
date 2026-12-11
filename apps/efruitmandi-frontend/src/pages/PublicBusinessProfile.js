@@ -39,6 +39,7 @@ const BUYER_SEO_ROLE_LABELS = {
 };
 
 const siteUrl = "https://www.efruitmandi.live";
+const publicFruitLandingPath = (slug) => slug === "apple" ? "/fruit-growers/apple" : slug === "avocado" ? "/fruits/avocado" : `/fruit-lots/${slug}`;
 
 const resolveLotMediaUrl = (value = "") => {
   const normalized = String(value || "").trim().replace(/\\/g, "/");
@@ -495,7 +496,7 @@ export default function PublicBusinessProfile({ publicBusinessType = "" }) {
         {publicFruits.length > 0 && (
           <nav className="mt-5 flex flex-wrap gap-3" aria-label={`Fruits associated with ${firmName}`}>
             {publicFruits.map((fruit) => (
-              <Link key={fruit.slug} to={`/fruit-lots/${fruit.slug}`} className="text-sm font-bold text-green-800 hover:text-green-900">
+              <Link key={fruit.slug} to={publicFruitLandingPath(fruit.slug)} className="text-sm font-bold text-green-800 hover:text-green-900">
                 View {fruit.name}
               </Link>
             ))}

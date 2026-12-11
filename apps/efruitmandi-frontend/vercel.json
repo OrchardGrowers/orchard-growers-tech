@@ -192,6 +192,10 @@
         {
           "key": "Cache-Control",
           "value": "no-store"
+        },
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
         }
       ]
     }
@@ -210,6 +214,11 @@
     {
       "source": "/fruit-buyers/apple",
       "destination": "/blog/fruit-buyers/apple",
+      "permanent": true
+    },
+    {
+      "source": "/fruit-lots/avocado",
+      "destination": "/fruits/avocado",
       "permanent": true
     },
     {
@@ -352,6 +361,10 @@
       "destination": "/fruits/index.html"
     },
     {
+      "source": "/fruit-growers/apple",
+      "destination": "/api/public-page?path=/fruit-growers/apple"
+    },
+    {
       "source": "/fruits/:fruitSlug",
       "destination": "/api/public-page?path=/fruits/:fruitSlug"
     },
@@ -389,7 +402,7 @@
       "includeFiles": "{build/index.html,src/data/fruitLotsContent.js}"
     },
     "api/public-page.js": {
-      "includeFiles": "{build/index.html,build/fruit-lots/**,src/data/fruitLotsContent.js}"
+      "includeFiles": "{build/index.html,build/fruit-lots/**,src/data/fruitLotsContent.js,src/data/fruitSeoPages.js}"
     }
   }
 }

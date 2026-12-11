@@ -34,7 +34,7 @@ export default function FruitSeoPage({ type }) {
             <p className="mt-5 max-w-3xl text-base leading-7 text-green-50 sm:mt-6 sm:text-lg">{page.intro}</p>
 
             <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-              <Link to="/fruit-lots/apple" className="inline-flex min-h-11 items-center justify-center rounded-full bg-white px-5 py-3 font-bold text-green-800">
+              <Link to="/fruit-growers/apple" className="inline-flex min-h-11 items-center justify-center rounded-full bg-white px-5 py-3 font-bold text-green-800">
                 View Apple Lots
               </Link>
               <Link to="/buyer-guide" className="inline-flex min-h-11 items-center justify-center rounded-full border border-white/60 px-5 py-3 font-bold text-white">

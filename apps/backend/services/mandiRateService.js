@@ -10,6 +10,7 @@ const MANDI_RATE_UNIT = "INR/quintal";
 
 const DEFAULT_FRUIT_COMMODITY_SEEDS = Object.freeze([
   "Apple",
+  "Avocado",
   "Banana",
   "Mango",
   "Orange",

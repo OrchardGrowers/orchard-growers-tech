@@ -32,6 +32,17 @@ export const fruitLotsContent = {
     regions: ["Himachal Pradesh", "Jammu & Kashmir", "Uttarakhand", "Arunachal Pradesh", "Sikkim"],
   }),
 
+  avocado: {
+    name: "Avocado",
+    title: "Avocado Lots, Public Profiles and Mandi Rates | eFruitMandi",
+    description: "Explore publicly available avocado lots, associated public profiles, APMC arrival-rate records and published avocado content when available.",
+    h1: "Avocado on eFruitMandi",
+    intro: "Browse public Avocado marketplace information and data-backed listings on eFruitMandi.",
+    varieties: [],
+    regions: [],
+    season: "",
+  },
+
   pear: buildFruit({
     name: "Pear",
     varieties: ["Bartlett", "Bosc", "Green Pear", "Red Pear", "Nashpati", "Patharnakh"],

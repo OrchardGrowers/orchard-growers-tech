@@ -1,6 +1,7 @@
 const DEFINITIONS = [
   ["Apple", "apple", ["apples", "seb", "सेब"]],
   ["Pear", "pear", ["pears", "nashpati", "नाशपाती"]],
+  ["Avocado", "avocado", ["avocados"], ["Avocado", "Avocados"]],
   ["Persimmon", "persimmon", ["persimmons", "japani phal"]],
   ["Plum", "plum", ["plums", "aloo bukhara", "alu bukhara"]],
   ["Peach", "peach", ["peaches", "aadu", "आड़ू"]],
