@@ -24,16 +24,54 @@ import {
   markAllMyNotificationsRead,
   markMyNotificationRead,
 } from "../controllers/notificationController.js";
+import {
+  addUserChatbotMessage,
+  createChatbotSupportTicket,
+  getUserChatbotConversation,
+} from "../controllers/chatbotSupportController.js";
+import { createRateLimiter } from "../middleware/rateLimit.js";
 
 const router = express.Router();
 const wrapAsync = (handler) => (req, res, next) =>
   Promise.resolve(handler(req, res, next)).catch(next);
+const chatbotSupportLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  lockMs: 15 * 60 * 1000,
+  max: 3,
+  keyPrefix: "efruitmandi-chatbot-support",
+  message: "Too many support submissions. Please try again later.",
+});
+const chatbotConversationReadLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  lockMs: 5 * 60 * 1000,
+  max: 100,
+  keyPrefix: "efruitmandi-chatbot-conversation-read",
+  message: "Too many conversation refreshes. Please try again later.",
+});
+const chatbotConversationMessageLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  lockMs: 15 * 60 * 1000,
+  max: 20,
+  keyPrefix: "efruitmandi-chatbot-conversation-message",
+  message: "Too many conversation messages. Please try again later.",
+});
 
 router.get("/public-profiles", getPublicProfiles);
 router.get("/public-profile-locations", getPublicProfileLocations);
 router.get("/public-fruit-discovery", getPublicFruitDiscovery);
 router.get("/public-profiles/by-slug/:businessType/:slug", getPublicProfileBySlug);
 router.get("/public-profiles/:businessType/:userId", getPublicProfileById);
+router.post("/chatbot-support", chatbotSupportLimiter, wrapAsync(createChatbotSupportTicket));
+router.get(
+  "/chatbot-support/:ticketNumber/conversation",
+  chatbotConversationReadLimiter,
+  wrapAsync(getUserChatbotConversation)
+);
+router.post(
+  "/chatbot-support/:ticketNumber/messages",
+  chatbotConversationMessageLimiter,
+  wrapAsync(addUserChatbotMessage)
+);
 
 // ================= SET ROLE =================
 // 🔐 Protected (requires login)

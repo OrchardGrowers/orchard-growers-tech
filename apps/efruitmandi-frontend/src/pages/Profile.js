@@ -39,6 +39,16 @@ const EFRUIT_APP_NAME = process.env.VITE_APP_NAME || "efruitmandi";
 const OTP_RESEND_SECONDS = 60;
 const OTP_EXPIRY_SECONDS = Number(process.env.VITE_OTP_EXPIRY_SECONDS || 300);
 const OTP_MAX_ATTEMPTS = 5;
+const isAccountNotFoundError = (error) => {
+  const message = String(error?.response?.data?.msg || error?.response?.data?.message || "");
+  return Number(error?.response?.status) === 404 &&
+    (error?.response?.data?.code === "ACCOUNT_NOT_FOUND" || /^(user|account) not found\b/i.test(message.trim()));
+};
+const isAccountAlreadyExistsError = (error) => {
+  const message = String(error?.response?.data?.msg || error?.response?.data?.message || "");
+  return Number(error?.response?.status) === 409 &&
+    (error?.response?.data?.code === "ACCOUNT_EXISTS" || /account already exists|already registered/i.test(message));
+};
 const defaultApiOrigin =
   typeof window !== "undefined" && ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname)
     ? "http://localhost:5000"
@@ -273,7 +283,7 @@ export default function Profile() {
         serverMessage,
       )
     ) {
-      return "This Number or Email Does Not Found Please Signup First.";
+      return "No eFruitMandi account was found for this email or phone. Please sign up first.";
     }
     if (status === 429)
       return "Too many invalid OTP attempts. Please request a new OTP.";
@@ -480,21 +490,79 @@ export default function Profile() {
     finishOAuthLogin();
   }, [location.pathname, location.search, navigate]);
 
+  const resetOtpState = (targetMode) => {
+    setVerifiedContact((current) => ({ ...current, [targetMode]: "" }));
+    setOtpVerificationToken((current) => ({ ...current, [targetMode]: "" }));
+    setMobileOtpReqId((current) => ({ ...current, [targetMode]: "" }));
+    setMobileOtpFlow((current) => ({ ...current, [targetMode]: "" }));
+    setMobileOtpSent((current) => ({ ...current, [targetMode]: false }));
+    setOtpExpiresAt((current) => ({ ...current, [targetMode]: 0 }));
+    setOtpAttemptCount((current) => ({ ...current, [targetMode]: 0 }));
+    setOtpCooldown((current) => ({ ...current, [targetMode]: 0 }));
+  };
+
+  const switchToSignupForMissingAccount = (identifier) => {
+    const carriedIdentifier = getAuthIdentifier(identifier);
+    setMode("signup");
+    setResetMode(false);
+    setLoginForm((current) => ({ ...current, otp: "", password: "", confirmPassword: "" }));
+    setSignupForm((current) => ({
+      ...current,
+      identifier: carriedIdentifier || current.identifier || "",
+      otp: "",
+      password: "",
+    }));
+    resetOtpState("login");
+    resetOtpState("signup");
+    setMessage({
+      type: "info",
+      text: "No eFruitMandi account was found for this email or phone. Please sign up first. We copied your email/phone to Signup; enter your name, create a password, and verify a signup OTP.",
+    });
+  };
+
+  const switchToLoginForExistingAccount = (identifier) => {
+    const carriedIdentifier = getAuthIdentifier(identifier);
+    setMode("login");
+    setResetMode(false);
+    setSignupForm((current) => ({ ...current, otp: "", password: "" }));
+    setLoginForm((current) => ({
+      ...current,
+      identifier: carriedIdentifier || current.identifier || "",
+      otp: "",
+      password: "",
+      confirmPassword: "",
+    }));
+    resetOtpState("signup");
+    resetOtpState("login");
+    setMessage({
+      type: "info",
+      text: "An eFruitMandi account already exists for this email or phone. We copied it to Login; enter your password and verify a login OTP.",
+    });
+  };
+
   const changeMode = (nextMode) => {
+    if (nextMode === mode && !(nextMode === "login" && resetMode)) return;
+    if (nextMode === "signup") {
+      setSignupForm((current) => ({
+        ...current,
+        identifier: current.identifier || loginForm.identifier,
+        otp: "",
+        password: "",
+      }));
+    } else {
+      setLoginForm((current) => ({
+        ...current,
+        identifier: current.identifier || signupForm.identifier,
+        otp: "",
+        password: "",
+        confirmPassword: "",
+      }));
+    }
     setMode(nextMode);
     setResetMode(false);
-    if (nextMode === "signup") {
-      setSignupForm(initialSignup);
-    }
     setMessage({ type: "", text: "" });
-    setVerifiedContact((current) => ({ ...current, [nextMode]: "" }));
-    setOtpVerificationToken((current) => ({ ...current, [nextMode]: "" }));
-    setMobileOtpReqId((current) => ({ ...current, [nextMode]: "" }));
-    setMobileOtpFlow((current) => ({ ...current, [nextMode]: "" }));
-    setMobileOtpSent((current) => ({ ...current, [nextMode]: false }));
-    setOtpExpiresAt((current) => ({ ...current, [nextMode]: 0 }));
-    setOtpAttemptCount((current) => ({ ...current, [nextMode]: 0 }));
-    setOtpCooldown((current) => ({ ...current, [nextMode]: 0 }));
+    resetOtpState("login");
+    resetOtpState("signup");
   };
 
   const requestPasswordResetOtp = async () => {
@@ -627,6 +695,14 @@ export default function Profile() {
       setOtpAttemptCount((current) => ({ ...current, [targetMode]: 0 }));
       showSuccess(res.data?.message || "OTP sent successfully.");
     } catch (err) {
+      if (targetMode === "login" && isAccountNotFoundError(err)) {
+        switchToSignupForMissingAccount(identifier);
+        return;
+      }
+      if (targetMode === "signup" && isAccountAlreadyExistsError(err)) {
+        switchToLoginForExistingAccount(identifier);
+        return;
+      }
       showError(
         sanitizeAuthMessage(err, "Could not send OTP. Please try again."),
       );
@@ -817,7 +893,11 @@ export default function Profile() {
       const freshUser = await loadAuthenticatedUser(res.data.user || {});
       navigateAfterAuth(freshUser);
     } catch (err) {
-      showError(err.response?.data?.msg || "Login failed. Please try again.");
+      if (isAccountNotFoundError(err)) {
+        switchToSignupForMissingAccount(identifier);
+      } else {
+        showError(err.response?.data?.msg || "Login failed. Please try again.");
+      }
     } finally {
       setLoading(false);
     }
@@ -869,7 +949,11 @@ export default function Profile() {
       );
       navigateAfterAuth(freshUser);
     } catch (err) {
-      showError(err.response?.data?.msg || "Signup failed. Please try again.");
+      if (isAccountAlreadyExistsError(err)) {
+        switchToLoginForExistingAccount(identifier);
+      } else {
+        showError(err.response?.data?.msg || "Signup failed. Please try again.");
+      }
     } finally {
       setLoading(false);
     }
@@ -1034,7 +1118,9 @@ export default function Profile() {
                   className={`mt-2 rounded-md px-3 py-1.5 text-xs ${
                     message.type === "error"
                       ? "bg-red-50 text-red-700"
-                      : "bg-green-50 text-green-700"
+                      : message.type === "info"
+                        ? "bg-blue-50 text-blue-800"
+                        : "bg-green-50 text-green-700"
                   }`}
                 >
                   {message.text}

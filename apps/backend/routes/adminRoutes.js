@@ -63,6 +63,7 @@ import adminCareerApplicationsRoutes from "./adminCareerApplicationsRoutes.js";
 import {
   getAdminErpDashboard,
   listAdminErpAuditEvents,
+  listAdminChatbotSupportInbox,
   listAdminErpCommissions,
   listAdminErpDocuments,
   listAdminErpLedgerEntries,
@@ -73,6 +74,11 @@ import {
   listAdminErpSupportTickets,
 } from "../controllers/adminErpController.js";
 import { getUserVerificationFeedbackByAdmin } from "../controllers/notificationController.js";
+import {
+  addAdminChatbotReply,
+  getAdminChatbotConversation,
+  updateAdminChatbotTicketStatus,
+} from "../controllers/chatbotSupportController.js";
 
 const router = express.Router();
 const wrapAsync = (handler) => (req, res, next) =>
@@ -142,6 +148,7 @@ const SETTINGS_WRITE_ROLES = ["SUPER_ADMIN", "ADMIN", "FINANCE_MANAGER"];
 const VERIFICATION_READ_ROLES = ADMIN_ACCESS_ROLES;
 const VERIFICATION_WRITE_ROLES = ["SUPER_ADMIN", "ADMIN", "VERIFICATION_OFFICER", "EMPLOYEE"];
 const ERP_READ_ROLES = ADMIN_ACCESS_ROLES;
+const SUPPORT_CHAT_ROLES = ["SUPER_ADMIN", "ADMIN", "SUPPORT_EXECUTIVE"];
 const requireRoles = (...roles) => authorize(...roles);
 const ADMIN_PRODUCT_IMAGE_MIME_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
 const adminOnly = [
@@ -199,6 +206,10 @@ router.get("/erp/accounting/ledger", ...adminOnly, requireRoles(...ERP_READ_ROLE
 router.get("/erp/audit/events", ...adminOnly, requireRoles(...ERP_READ_ROLES), wrapAsync(listAdminErpAuditEvents));
 router.get("/erp/notifications", ...adminOnly, requireRoles(...ERP_READ_ROLES), wrapAsync(listAdminErpNotificationLogs));
 router.get("/erp/support/tickets", ...adminOnly, requireRoles(...ERP_READ_ROLES), wrapAsync(listAdminErpSupportTickets));
+router.get("/erp/support/chatbot-inbox", ...adminOnly, requireRoles(...SUPPORT_CHAT_ROLES), wrapAsync(listAdminChatbotSupportInbox));
+router.get("/erp/support/tickets/:ticketNumber/conversation", ...adminOnly, requireRoles(...SUPPORT_CHAT_ROLES), wrapAsync(getAdminChatbotConversation));
+router.post("/erp/support/tickets/:ticketNumber/messages", ...adminOnly, requireRoles(...SUPPORT_CHAT_ROLES), wrapAsync(addAdminChatbotReply));
+router.patch("/erp/support/tickets/:ticketNumber/status", ...adminOnly, requireRoles(...SUPPORT_CHAT_ROLES), wrapAsync(updateAdminChatbotTicketStatus));
 router.get("/erp/refunds", ...adminOnly, requireRoles(...ERP_READ_ROLES), wrapAsync(listAdminErpRefunds));
 
 router.get("/admins", ...adminOnly, wrapAsync(listAdmins));

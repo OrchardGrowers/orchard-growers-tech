@@ -811,11 +811,12 @@ export const listAdminErpNotificationLogs = async (req, res) => {
 
 export const listAdminErpSupportTickets = async (req, res) => {
   const limit = getLimit(req);
-  const query = {};
+  const query = { ticketNumber: { $not: /^EFM-CHAT-/ } };
   if (req.query.status) query.status = normalizeStatus(req.query.status);
   if (req.query.type) query.type = normalizeStatus(req.query.type);
 
   const tickets = await ErpSupportTicket.find(query)
+    .select("-messages")
     .populate("openedBy", "name phone email businessName orchardName")
     .populate("assignedTo", "name email role")
     .sort({ createdAt: -1 })
@@ -823,6 +824,35 @@ export const listAdminErpSupportTickets = async (req, res) => {
     .lean();
 
   res.json({ success: true, count: tickets.length, tickets });
+};
+
+export const listAdminChatbotSupportInbox = async (req, res) => {
+  res.set("Cache-Control", "no-store, private");
+  const limit = getLimit(req);
+  const tickets = await ErpSupportTicket.find({
+    platform: "efruitmandi",
+    ticketNumber: /^EFM-CHAT-[A-F0-9]{16}$/,
+  })
+    .select("ticketNumber subject status priority createdAt updatedAt messages")
+    .sort({ createdAt: -1 })
+    .limit(limit)
+    .lean();
+
+  const inbox = tickets.map((ticket) => {
+    const lastPublicMessage = [...(ticket.messages || [])].reverse().find((message) => !message.isInternal);
+    return {
+      ticketNumber: ticket.ticketNumber,
+      subject: ticket.subject,
+      status: ticket.status,
+      priority: ticket.priority,
+      createdAt: ticket.createdAt,
+      updatedAt: ticket.updatedAt,
+      lastMessage: lastPublicMessage?.message || "No message",
+      lastMessageAt: lastPublicMessage?.createdAt || ticket.updatedAt,
+    };
+  });
+
+  res.json({ success: true, count: inbox.length, tickets: inbox });
 };
 
 export const listAdminErpRefunds = async (req, res) => {

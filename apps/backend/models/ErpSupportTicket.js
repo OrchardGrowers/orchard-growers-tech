@@ -42,6 +42,8 @@ const erpSupportTicketSchema = new mongoose.Schema(
     },
     openedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", index: true },
     assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", index: true },
+    chatAccessTokenHash: { type: String, select: false },
+    chatAccessTokenExpiresAt: { type: Date, select: false },
     relatedOrder: { type: mongoose.Schema.Types.ObjectId, ref: "Order", index: true },
     relatedQuote: { type: mongoose.Schema.Types.ObjectId, ref: "Quotation", index: true },
     relatedLot: { type: mongoose.Schema.Types.ObjectId, ref: "Product", index: true },

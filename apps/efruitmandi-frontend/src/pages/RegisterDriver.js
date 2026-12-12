@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { FaIdCard, FaMapMarkerAlt, FaPhoneAlt, FaTruck } from "react-icons/fa";
 import API from "../services/api";
 import { trackLogisticsRegistration } from "../services/analytics";
@@ -7,7 +7,10 @@ import { getCurrentUser, hasBuyerProfile, hasDriverProfile } from "../utils/auth
 
 export default function RegisterDriver() {
   const navigate = useNavigate();
+  const location = useLocation();
   const assignmentToken = new URLSearchParams(window.location.search).get("assignment") || "";
+  const kycReturnTo = String(location.state?.from || "");
+  const shouldReturnToKyc = /^\/(?:kyc(?:\/status)?|profile\/kyc)(?:[?#]|$)/.test(kycReturnTo);
   const currentUser = getCurrentUser();
   const [accountUser, setAccountUser] = useState(currentUser);
   const isUpdate = hasDriverProfile(accountUser);
@@ -80,7 +83,7 @@ export default function RegisterDriver() {
 
       localStorage.setItem("user", JSON.stringify(res.data.user));
       trackLogisticsRegistration();
-      navigate("/delivery");
+      navigate(shouldReturnToKyc ? kycReturnTo : "/delivery");
     } catch (err) {
       setMessage(err.response?.data?.msg || "Driver registration failed.");
     } finally {

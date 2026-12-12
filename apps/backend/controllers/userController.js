@@ -468,6 +468,18 @@ const getKycPinCodeFallback = (user = {}, roleType = "") => {
 
 const VALID_KYC_ROLE_TYPES = new Set(["buyer", "grower", "driver"]);
 
+const normalizeKycRoleType = (roleType = "") => {
+  const normalized = String(roleType || "").trim().toLowerCase();
+  return normalized === "logistic" ? "driver" : normalized;
+};
+
+const getKycProfileTypes = (user = {}) =>
+  new Set(
+    Array.from(getUserProfileTypes(user))
+      .map(normalizeKycRoleType)
+      .filter((role) => VALID_KYC_ROLE_TYPES.has(role)),
+  );
+
 const normalizeKycStatus = (status = "") => {
   const normalized = String(status || "").trim().toUpperCase();
   if (normalized === "SUBMITTED") return "PENDING";
@@ -489,13 +501,17 @@ const getRoleKyc = (user = {}, roleType = "") => {
 };
 
 const resolveRequestedKycRole = (user = {}, requestedRoleType = "") => {
-  const profiles = getUserProfileTypes(user);
-  const requestedRole = String(requestedRoleType || "").trim().toLowerCase();
-  if (VALID_KYC_ROLE_TYPES.has(requestedRole) && (profiles.size === 0 || profiles.has(requestedRole))) return requestedRole;
-  if (profiles.has("buyer")) return "buyer";
-  if (profiles.has("grower")) return "grower";
-  if (profiles.has("driver")) return "driver";
-  return "buyer";
+  const profiles = getKycProfileTypes(user);
+  const requestedRole = normalizeKycRoleType(requestedRoleType);
+  if (requestedRole) return profiles.has(requestedRole) ? requestedRole : "";
+
+  const activeRole = normalizeKycRoleType(user.activeRole);
+  if (profiles.has(activeRole)) return activeRole;
+
+  const userRole = normalizeKycRoleType(user.role);
+  if (profiles.has(userRole)) return userRole;
+
+  return profiles.size === 1 ? Array.from(profiles)[0] : "";
 };
 
 const parseKycDocuments = (value) => {
@@ -527,7 +543,7 @@ const KYC_DOCUMENT_FIELD_BY_LABEL = {
   drivingLicenseImage: "drivingLicenseImage",
 };
 
-const getAvailableRoles = (user = {}) => Array.from(getUserProfileTypes(user)).filter((role) => VALID_KYC_ROLE_TYPES.has(role));
+const getAvailableRoles = (user = {}) => Array.from(getKycProfileTypes(user));
 
 const isAadhaarProof = (value = "") => String(value || "").trim().toLowerCase() === "aadhaar";
 const normalizeAadhaar = (value = "") => String(value || "").replace(/\D/g, "").slice(0, 12);
@@ -1168,7 +1184,39 @@ export const getMyKyc = async (req, res) => {
   try {
     const user = await User.findById(req.user.id).select("-password -__v");
     if (!user) return res.status(404).json({ msg: "User not found" });
-    const roleType = resolveRequestedKycRole(user, req.query.roleType || req.query.role || "");
+    const rawRoleType = String(req.query.roleType || req.query.role || "").trim();
+    const requestedRoleType = normalizeKycRoleType(rawRoleType);
+    const availableProfileTypes = Array.from(getKycProfileTypes(user));
+    if (!availableProfileTypes.length) {
+      return res.status(403).json({
+        code: "PROFILE_REQUIRED",
+        msg: "Register as a Grower, Buyer, or Driver before completing KYC.",
+        availableProfileTypes,
+      });
+    }
+    if (rawRoleType && !VALID_KYC_ROLE_TYPES.has(requestedRoleType)) {
+      return res.status(400).json({
+        code: "INVALID_ROLE_TYPE",
+        msg: "Choose a valid Grower, Buyer, or Driver profile for KYC.",
+        availableProfileTypes,
+      });
+    }
+    if (requestedRoleType && !availableProfileTypes.includes(requestedRoleType)) {
+      return res.status(403).json({
+        code: "ROLE_PROFILE_REQUIRED",
+        msg: `Register as ${requestedRoleType} before completing KYC for that profile.`,
+        roleType: requestedRoleType,
+        availableProfileTypes,
+      });
+    }
+    const roleType = resolveRequestedKycRole(user, requestedRoleType);
+    if (!roleType) {
+      return res.status(409).json({
+        code: "ROLE_SELECTION_REQUIRED",
+        msg: "Choose one of your registered profiles before completing KYC.",
+        availableProfileTypes,
+      });
+    }
     const roleKyc = getRoleKyc(user, roleType);
     if (req.query.previewLabel) {
       const document = roleKyc.documents?.find((entry) => entry.label === req.query.previewLabel);
@@ -1534,7 +1582,46 @@ export const updateKyc = async (req, res) => {
       return res.status(404).json({ msg: "User not found" });
     }
 
-    const submittedRoleType = resolveRequestedKycRole(existingUser, req.body.roleType || req.body.role || "");
+    const rawRoleType = String(req.body.roleType || req.body.role || "").trim();
+    const requestedRoleType = normalizeKycRoleType(rawRoleType);
+    const availableProfileTypes = Array.from(getKycProfileTypes(existingUser));
+    if (!availableProfileTypes.length) {
+      return res.status(403).json({
+        code: "PROFILE_REQUIRED",
+        msg: "Register as a Grower, Buyer, or Driver before completing KYC.",
+        availableProfileTypes,
+      });
+    }
+    if (rawRoleType && !VALID_KYC_ROLE_TYPES.has(requestedRoleType)) {
+      return res.status(400).json({
+        code: "INVALID_ROLE_TYPE",
+        msg: "Choose a valid Grower, Buyer, or Driver profile for KYC.",
+        availableProfileTypes,
+      });
+    }
+    const inferredRoleType = hasGrowerKycPayload(req.body, req.files)
+      ? "grower"
+      : "";
+    const selectedRoleType = requestedRoleType || inferredRoleType;
+    if (selectedRoleType && !availableProfileTypes.includes(selectedRoleType)) {
+      return res.status(403).json({
+        code: "ROLE_PROFILE_REQUIRED",
+        msg: `Register as ${selectedRoleType} before completing KYC for that profile.`,
+        roleType: selectedRoleType,
+        availableProfileTypes,
+      });
+    }
+    const submittedRoleType = resolveRequestedKycRole(
+      existingUser,
+      selectedRoleType,
+    );
+    if (!submittedRoleType) {
+      return res.status(409).json({
+        code: "ROLE_SELECTION_REQUIRED",
+        msg: "Choose one of your registered profiles before completing KYC.",
+        availableProfileTypes,
+      });
+    }
     const existingKyc = getRoleKyc(existingUser, submittedRoleType);
     const existingKycStatus = normalizeKycStatus(existingKyc.status);
     const udyanCardFile = req.files?.udyanCardFile?.[0];
@@ -1549,24 +1636,7 @@ export const updateKyc = async (req, res) => {
         folder: "efruitmandi/kyc",
         resourceType: getResourceType(file),
       });
-    const roleTypes = new Set(getUserProfileTypes(existingUser));
-    const explicitBodyRoleType = String(req.body.roleType || submittedRoleType || "").trim().toLowerCase();
-    const inferredBodyRoleType = hasGrowerKycPayload(req.body, req.files) ? "grower" : "";
-    const requestedRoleType = String(
-      ["buyer", "grower", "driver"].includes(explicitBodyRoleType)
-        ? explicitBodyRoleType
-        : inferredBodyRoleType || existingKyc.roleType || existingUser.role || ""
-    )
-      .trim()
-      .toLowerCase();
-    const ownsRequestedRoleType = roleTypes.size === 0 || roleTypes.has(requestedRoleType);
-    const roleType = ["buyer", "grower", "driver"].includes(requestedRoleType) && ownsRequestedRoleType
-      ? requestedRoleType
-      : roleTypes.has("grower")
-        ? "grower"
-        : roleTypes.has("driver")
-          ? "driver"
-          : "buyer";
+    const roleType = submittedRoleType;
     const isInitialSubmission = existingKycStatus === "NOT_SUBMITTED";
     let requestedSection = "";
     if (!isInitialSubmission) {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import InstallAppPrompt, { openAdminInstallPrompt } from './components/InstallAppPrompt';
 import BusinessMail, { canUseBusinessMail } from './components/BusinessMail';
@@ -345,6 +345,7 @@ type AdminTab =
   | 'efruitInvoices'
   | 'transactions'
   | 'supportDisputes'
+  | 'supportChat'
   | 'analytics'
   | 'efruitSettings'
   | 'staffUsers'
@@ -649,12 +650,28 @@ type AdminErpNotification = {
 };
 type AdminErpTicket = {
   _id?: string;
+  platform?: string;
   ticketNumber?: string;
   type?: string;
   subject?: string;
   status?: string;
   priority?: string;
   createdAt?: string;
+  lastMessage?: string;
+  lastMessageAt?: string;
+};
+type AdminSupportChatMessage = {
+  author: 'USER' | 'SUPPORT';
+  message: string;
+  createdAt?: string;
+};
+type AdminSupportChatConversation = {
+  ticketNumber: string;
+  subject?: string;
+  status: string;
+  priority?: string;
+  updatedAt?: string;
+  messages: AdminSupportChatMessage[];
 };
 type AdminErpRefund = {
   _id?: string;
@@ -1036,6 +1053,7 @@ const adminRoutePaths: Record<AdminTab, string> = {
   efruitInvoices: '/efruitmandi/invoices-chalan',
   transactions: '/efruitmandi/transactions',
   supportDisputes: '/efruitmandi/support-disputes',
+  supportChat: '/efruitmandi/support-chat',
   analytics: '/efruitmandi/analytics',
   efruitSettings: '/efruitmandi/settings',
   staffUsers: '/users/staff',
@@ -1083,6 +1101,7 @@ const adminTabPlatforms: Record<AdminTab, AdminPlatform> = {
   efruitInvoices: 'efruitmandi',
   transactions: 'efruitmandi',
   supportDisputes: 'efruitmandi',
+  supportChat: 'efruitmandi',
   analytics: 'efruitmandi',
   efruitSettings: 'efruitmandi',
   staffUsers: 'userManagement',
@@ -1129,6 +1148,7 @@ const platformTabs: Record<AdminPlatform, AdminTabButton[]> = {
     { id: 'efruitInvoices', label: 'Invoices / Chalan' },
     { id: 'transactions', label: 'Transactions' },
     { id: 'supportDisputes', label: 'Support & Disputes' },
+    { id: 'supportChat', label: 'Support Chat' },
     { id: 'analytics', label: 'Analytics' },
     { id: 'efruitSettings', label: 'Settings' },
   ],
@@ -1192,14 +1212,14 @@ const classIIIAdminEmails = new Set([
 const adminRolePermissions: Record<AdminRole, AdminTab[]> = {
   SUPER_ADMIN: allAdminTabs,
   ADMIN: allAdminTabs.filter((tab) => tab !== 'systemSettings'),
-  EMPLOYEE: allAdminTabs.filter((tab) => tab !== 'systemSettings' && tab !== 'businessMail' && tab !== 'careerApplications' && tab !== 'orchardAiOgAgent'),
+  EMPLOYEE: allAdminTabs.filter((tab) => tab !== 'systemSettings' && tab !== 'businessMail' && tab !== 'careerApplications' && tab !== 'orchardAiOgAgent' && tab !== 'supportChat'),
   UNIT_MANAGER: ['dashboard', 'master', 'inventory', 'productAdmin', 'billing', 'sales', 'logistics', 'unitsOutlets', 'expenses', 'reports', 'orchardSettings', 'notifications', 'downloadApp'],
   INVENTORY_MANAGER: ['dashboard', 'master', 'inventory', 'productAdmin', 'purchase', 'reports', 'notifications', 'downloadApp'],
   SALES_EXECUTIVE: ['dashboard', 'billing', 'sales', 'logistics', 'customers', 'reports', 'notifications', 'businessMail', 'orchardAiOgAgent', 'downloadApp'],
   PURCHASE_MANAGER: ['dashboard', 'master', 'inventory', 'purchase', 'reports', 'notifications', 'downloadApp'],
   FINANCE_MANAGER: ['dashboard', 'billing', 'expenses', 'financials', 'transactions', 'efruitInvoices', 'reports', 'analytics', 'notifications', 'downloadApp'],
   VERIFICATION_OFFICER: ['dashboard', 'efruitDashboard', 'users', 'kyc', 'ogVerified', 'produceLots', 'efruitInvoices', 'sellers', 'buyers', 'suspendedUsers', 'notifications', 'downloadApp'],
-  SUPPORT_EXECUTIVE: ['dashboard', 'users', 'customers', 'sellers', 'buyers', 'supportDisputes', 'efruitInvoices', 'suspendedUsers', 'notifications', 'businessMail', 'orchardAiOgAgent', 'downloadApp'],
+  SUPPORT_EXECUTIVE: ['dashboard', 'users', 'customers', 'sellers', 'buyers', 'supportDisputes', 'supportChat', 'efruitInvoices', 'suspendedUsers', 'notifications', 'businessMail', 'orchardAiOgAgent', 'downloadApp'],
   VIEWER: ['dashboard', 'reports', 'efruitDashboard', 'efruitInvoices', 'analytics', 'notifications', 'downloadApp'],
 };
 const adminRolePermissionSets = Object.fromEntries(
@@ -2985,9 +3005,12 @@ function App() {
       return (
         <section className="space-y-4">
           <ModulePlanPanel plan={modulePlans.supportDisputes} />
-          <EfruitSupportDisputesPanel tickets={erpData.tickets} refunds={erpData.refunds} />
+          <EfruitSupportDisputesPanel tickets={erpData.tickets} refunds={erpData.refunds} token={token || ''} showChat={false} />
         </section>
       );
+    }
+    if (tab === 'supportChat') {
+      return <EfruitSupportDisputesPanel tickets={[]} refunds={[]} token={token || ''} showRecords={false} />;
     }
     if (tab === 'analytics') {
       return (
@@ -3508,6 +3531,7 @@ function getSidebarGroups(counts: Partial<Record<AdminTab, number>>, onLogout: (
         { label: 'Invoices / Chalan', icon: 'sales', tab: 'efruitInvoices' },
         { label: 'Transactions', icon: 'transaction', tab: 'transactions' },
         { label: 'Support & Disputes', icon: 'support', tab: 'supportDisputes' },
+        { label: 'Support Chat', icon: 'support', tab: 'supportChat' },
         { label: 'Analytics', icon: 'chart', tab: 'analytics' },
         { label: 'Settings', icon: 'settings', tab: 'efruitSettings' },
       ],
@@ -4212,6 +4236,7 @@ function getAdminTabTitle(activeTab: AdminTab, activePlatform: AdminPlatform) {
   if (activeTab === 'deals') return 'eFruitMandi Deals';
   if (activeTab === 'transactions') return 'eFruitMandi Transactions';
   if (activeTab === 'supportDisputes') return 'eFruitMandi Support & Disputes';
+  if (activeTab === 'supportChat') return 'eFruitMandi Support Chat';
   if (activeTab === 'analytics') return 'eFruitMandi Analytics';
   if (activeTab === 'efruitSettings') return 'eFruitMandi Settings';
   if (activeTab === 'staffUsers') return 'Staff Users';
@@ -6502,28 +6527,174 @@ function EfruitTransactionsPanel({
   );
 }
 
+async function fetchAdminSupportJson(path: string, token: string, init: RequestInit = {}) {
+  if (!API_BASE) throw new Error('Admin API URL is not configured.');
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    credentials: 'omit',
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${token}`,
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+    },
+  });
+  let result: Record<string, unknown> = {};
+  try {
+    const payload = await response.json();
+    if (payload && typeof payload === 'object' && !Array.isArray(payload)) result = payload as Record<string, unknown>;
+  } catch { /* Use the status below for non-JSON errors. */ }
+  if (!response.ok) throw new Error(String(result.msg || `Admin support request failed (${response.status}).`));
+  return result;
+}
+
+function formatSupportChatTime(value?: string) {
+  if (!value) return '';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+}
+
 function EfruitSupportDisputesPanel({
   tickets,
   refunds,
+  token,
+  showRecords = true,
+  showChat = true,
 }: {
   tickets: AdminErpTicket[];
   refunds: AdminErpRefund[];
+  token: string;
+  showRecords?: boolean;
+  showChat?: boolean;
 }) {
-  const openTickets = tickets.filter((ticket) => !['RESOLVED', 'CLOSED', 'CANCELLED'].includes(String(ticket.status || '').toUpperCase()));
+  const [chatTickets, setChatTickets] = useState<AdminErpTicket[]>([]);
+  const [inboxLoading, setInboxLoading] = useState(true);
+  const [selectedTicketNumber, setSelectedTicketNumber] = useState('');
+  const [conversation, setConversation] = useState<AdminSupportChatConversation | null>(null);
+  const [inboxError, setInboxError] = useState('');
+  const [conversationError, setConversationError] = useState('');
+  const [replyDraft, setReplyDraft] = useState('');
+  const [savingReply, setSavingReply] = useState(false);
+  const [savingStatus, setSavingStatus] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const selectedTicket = chatTickets.find((ticket) => ticket.ticketNumber === selectedTicketNumber);
+  const openTickets = [...tickets, ...chatTickets].filter((ticket) => !['RESOLVED', 'CLOSED', 'CANCELLED'].includes(String(ticket.status || '').toUpperCase()));
   const activeRefunds = refunds.filter((refund) => !['REFUNDED', 'REJECTED', 'CANCELLED'].includes(String(refund.status || '').toUpperCase()));
 
+  useEffect(() => {
+    if (!token || !showChat) return undefined;
+    let active = true;
+    let loading = false;
+    const refreshInbox = async () => {
+      if (loading) return;
+      loading = true;
+      try {
+        const result = await fetchAdminSupportJson('/admin/erp/support/chatbot-inbox?limit=100', token);
+        if (!active) return;
+        const nextTickets = Array.isArray(result.tickets) ? result.tickets as AdminErpTicket[] : [];
+        setChatTickets(nextTickets);
+        setSelectedTicketNumber((current) => current || nextTickets[0]?.ticketNumber || '');
+        setInboxError('');
+      } catch (error) {
+        if (active) setInboxError(error instanceof Error ? error.message : 'Could not refresh the support inbox.');
+      } finally {
+        if (active) setInboxLoading(false);
+        loading = false;
+      }
+    };
+    refreshInbox();
+    const timer = window.setInterval(refreshInbox, 15000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [token, showChat]);
+
+  useEffect(() => {
+    if (!token || !showChat || !selectedTicketNumber) {
+      setConversation(null);
+      return undefined;
+    }
+    let active = true;
+    let loadingConversation = false;
+    const refreshConversation = async () => {
+      if (loadingConversation) return;
+      loadingConversation = true;
+      try {
+        const result = await fetchAdminSupportJson(
+          `/admin/erp/support/tickets/${encodeURIComponent(selectedTicketNumber)}/conversation`,
+          token,
+        );
+        if (!active) return;
+        setConversation(result as unknown as AdminSupportChatConversation);
+        setConversationError('');
+      } catch (error) {
+        if (active) setConversationError(error instanceof Error ? error.message : 'Could not load this conversation.');
+      } finally {
+        loadingConversation = false;
+      }
+    };
+    refreshConversation();
+    const timer = window.setInterval(refreshConversation, 15000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [token, selectedTicketNumber, showChat]);
+
+  const sendStaffReply = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const message = replyDraft.trim();
+    if (!message || message.length > 2000 || savingReply || !selectedTicketNumber) return;
+    setSavingReply(true);
+    setActionError('');
+    try {
+      const result = await fetchAdminSupportJson(
+        `/admin/erp/support/tickets/${encodeURIComponent(selectedTicketNumber)}/messages`,
+        token,
+        { method: 'POST', body: JSON.stringify({ message }) },
+      );
+      const nextConversation = result as unknown as AdminSupportChatConversation;
+      setConversation(nextConversation);
+      setReplyDraft('');
+      const lastMessage = nextConversation.messages?.[nextConversation.messages.length - 1];
+      setChatTickets((current) => current.map((ticket) => ticket.ticketNumber === selectedTicketNumber
+        ? { ...ticket, status: nextConversation.status, lastMessage: lastMessage?.message || message, lastMessageAt: lastMessage?.createdAt }
+        : ticket));
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not send the staff reply.');
+    } finally {
+      setSavingReply(false);
+    }
+  };
+
+  const changeTicketStatus = async (event: ChangeEvent<HTMLSelectElement>) => {
+    if (!selectedTicketNumber) return;
+    setSavingStatus(true);
+    setActionError('');
+    try {
+      const result = await fetchAdminSupportJson(
+        `/admin/erp/support/tickets/${encodeURIComponent(selectedTicketNumber)}/status`,
+        token,
+        { method: 'PATCH', body: JSON.stringify({ status: event.target.value }) },
+      );
+      const nextConversation = result as unknown as AdminSupportChatConversation;
+      setConversation(nextConversation);
+      setChatTickets((current) => current.map((ticket) => ticket.ticketNumber === selectedTicketNumber
+        ? { ...ticket, status: nextConversation.status }
+        : ticket));
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not update the ticket status.');
+    } finally {
+      setSavingStatus(false);
+    }
+  };
+
+  const conversationIsClosed = ['RESOLVED', 'CLOSED', 'CANCELLED'].includes(String(conversation?.status || '').toUpperCase());
+
   return (
-    <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
-      <div className="mb-4 grid gap-3 md:grid-cols-3">
-        <MetricCard label="Open Tickets" value={openTickets.length} />
-        <MetricCard label="Refund Cases" value={activeRefunds.length} />
-        <MetricCard label="Total Records" value={tickets.length + refunds.length} />
-      </div>
-      {!tickets.length && !refunds.length ? (
-        <EmptyState label="No support, dispute, or refund cases found." />
-      ) : (
-        <ErpMiniTable
-          title="Support Queue"
+    <>
+      {showRecords && <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
+        <div className="mb-4 grid gap-3 md:grid-cols-3">
+          <MetricCard label="Open Tickets" value={openTickets.length} />
+          <MetricCard label="Refund Cases" value={activeRefunds.length} />
+          <MetricCard label="Total Records" value={tickets.length + chatTickets.length + refunds.length} />
+        </div>
+        {(tickets.length > 0 || refunds.length > 0) && <ErpMiniTable
+          title="Existing Support & Refund Records"
           rows={[
             ...tickets.map((ticket, index) => ({
               key: getAdminRecordKey(ticket, `ticket-${index}`),
@@ -6539,9 +6710,63 @@ function EfruitSupportDisputesPanel({
               status: refund.status || 'REQUESTED',
             })),
           ].slice(0, 30)}
-        />
-      )}
-    </section>
+        />}
+      </section>}
+
+      {showChat && <section className="grid gap-4 rounded-2xl border border-slate-800 bg-slate-900 p-4 xl:grid-cols-[minmax(250px,0.8fr)_minmax(0,1.7fr)]" aria-label="Human support chat inbox">
+        <div>
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h2 className="text-lg font-extrabold text-white">Human support chat</h2>
+            <span className="text-xs text-slate-400">{chatTickets.length} tickets</span>
+          </div>
+          <p className="mb-3 text-xs text-slate-400">Inbox refreshes about every 15 seconds. This system does not track staff online status.</p>
+          {inboxError && <p role="alert" className="mb-3 rounded-lg bg-red-950 p-2 text-sm text-red-200">{inboxError}</p>}
+          {inboxLoading && !chatTickets.length ? <EmptyState label="Loading support inbox…" /> : null}
+          {!inboxLoading && !chatTickets.length && !inboxError ? <EmptyState label="No human support chats found." /> : null}
+          {chatTickets.length > 0 && <ul className="max-h-[560px] space-y-2 overflow-y-auto">
+            {chatTickets.map((ticket) => <li key={ticket.ticketNumber}>
+              <button
+                type="button"
+                onClick={() => { setSelectedTicketNumber(ticket.ticketNumber || ''); setConversation(null); setConversationError(''); setActionError(''); }}
+                className={`w-full rounded-xl border p-3 text-left ${selectedTicketNumber === ticket.ticketNumber ? 'border-emerald-400 bg-slate-800' : 'border-slate-700 bg-slate-950 hover:bg-slate-800'}`}
+              >
+                <span className="flex items-center justify-between gap-2 text-sm font-bold text-white"><span>{ticket.ticketNumber}</span><span>{ticket.status || 'OPEN'}</span></span>
+                <span className="mt-1 block text-xs text-slate-300">{ticket.subject || 'Support question'}</span>
+                <span className="mt-1 block line-clamp-2 text-xs text-slate-400">{ticket.lastMessage || ''}</span>
+                <span className="mt-1 block text-[11px] text-slate-500">{formatSupportChatTime(ticket.lastMessageAt || ticket.createdAt)}</span>
+              </button>
+            </li>)}
+          </ul>}
+        </div>
+
+        <div className="min-w-0 rounded-xl border border-slate-700 bg-slate-950 p-4">
+          {!selectedTicketNumber ? <EmptyState label="Choose a conversation from the inbox." /> : <>
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800 pb-3">
+              <div><h3 className="font-extrabold text-white">{conversation?.ticketNumber || selectedTicketNumber}</h3><p className="mt-1 text-sm text-slate-300">{conversation?.subject || selectedTicket?.subject}</p></div>
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-300">Status
+                <select value={conversation?.status || selectedTicket?.status || 'OPEN'} disabled={!conversation || savingStatus} onChange={changeTicketStatus} className="rounded-lg border border-slate-600 bg-slate-900 px-2 py-1 text-sm text-white">
+                  {['OPEN', 'IN_PROGRESS', 'WAITING_ON_USER', 'RESOLVED', 'CLOSED', 'CANCELLED'].map((status) => <option key={status} value={status}>{status.replace(/_/g, ' ')}</option>)}
+                </select>
+              </label>
+            </div>
+            {conversationError && <p role="alert" className="mt-3 rounded-lg bg-red-950 p-2 text-sm text-red-200">{conversationError}</p>}
+            <div className="mt-3 max-h-[420px] space-y-3 overflow-y-auto" aria-live="polite">
+              {conversation?.messages?.map((entry, index) => <article key={`${entry.createdAt || 'message'}-${index}`} className={`rounded-xl p-3 ${entry.author === 'SUPPORT' ? 'bg-emerald-950/60' : 'bg-slate-900'}`}>
+                <div className="flex justify-between gap-3 text-xs font-bold text-slate-300"><span>{entry.author === 'SUPPORT' ? 'Staff reply' : 'Incoming message'}</span><time>{formatSupportChatTime(entry.createdAt)}</time></div>
+                <p className="mt-2 whitespace-pre-wrap break-words text-sm text-white">{entry.message}</p>
+              </article>)}
+              {conversation && !conversation.messages.length && <EmptyState label="No conversation messages are available." />}
+            </div>
+            <p className="mt-3 text-xs text-slate-400">Conversation updates refresh about every 15 seconds. Replies are not pushed in real time.</p>
+            {actionError && <p role="alert" className="mt-3 rounded-lg bg-red-950 p-2 text-sm text-red-200">{actionError}</p>}
+            {conversationIsClosed ? <p className="mt-3 text-sm text-slate-400">Reopen the ticket status before replying.</p> : <form onSubmit={sendStaffReply} className="mt-3 flex flex-col gap-2 sm:flex-row">
+              <textarea value={replyDraft} onChange={(event) => setReplyDraft(event.target.value)} rows={3} maxLength={2000} placeholder="Write a staff reply" className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 p-3 text-sm text-white placeholder:text-slate-500" />
+              <button type="submit" disabled={!replyDraft.trim() || savingReply || !conversation} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{savingReply ? 'Sending…' : 'Send reply'}</button>
+            </form>}
+          </>}
+        </div>
+      </section>}
+    </>
   );
 }
 

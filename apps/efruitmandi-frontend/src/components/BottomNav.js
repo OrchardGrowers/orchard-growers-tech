@@ -1,3 +1,4 @@
+import { AssistantLauncher } from "./IntelligentAssistant";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { FaChartLine, FaHandshake, FaHome, FaTruck, FaUser } from "react-icons/fa";
@@ -111,6 +112,7 @@ export default function BottomNav() {
             </Link>
           );
         })}
+        <AssistantLauncher />
       </nav>
     </div>
   );

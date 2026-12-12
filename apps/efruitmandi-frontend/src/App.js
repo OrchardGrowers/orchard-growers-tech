@@ -139,8 +139,56 @@ function LegacyFruitRoute() {
   return <RouteFallback />;
 }
 
-function AuthenticatedRoute({ children }) {
+function AuthenticatedRoute({
+  children,
+  requiredProfile = "",
+  message = "Please log in to continue.",
+}) {
   const location = useLocation();
+
+  if (!hasAccessToken()) {
+    const returnTo = requiredProfile
+      ? location.state?.from || "/profile-dashboard"
+      : `${location.pathname}${location.search}${location.hash}`;
+
+    return (
+      <Navigate
+        to="/profile"
+        replace
+        state={{
+          mode: "login",
+          from: returnTo,
+          requiredProfile,
+          message,
+        }}
+      />
+    );
+  }
+
+  return children;
+}
+
+const normalizeKycRole = (value = "") => {
+  const role = String(value || "").trim().toLowerCase();
+  return role === "logistic" ? "driver" : role;
+};
+
+const KYC_ROLE_TYPES = new Set(["buyer", "grower", "driver"]);
+
+function KycAccessRoute({ children }) {
+  const location = useLocation();
+  const routeState =
+    location.state && typeof location.state === "object" ? location.state : {};
+  const query = new URLSearchParams(location.search);
+  const currentPath = `${location.pathname}${location.search}${location.hash}`;
+  const rawRequestedRole = routeState.roleType || query.get("roleType") || "";
+  const requestedRole = normalizeKycRole(rawRequestedRole);
+  const hasRequestedRole = KYC_ROLE_TYPES.has(requestedRole);
+  const returnTo = (() => {
+    if (!hasRequestedRole) return currentPath;
+    query.set("roleType", requestedRole);
+    return `${location.pathname}?${query.toString()}${location.hash}`;
+  })();
 
   if (!hasAccessToken()) {
     return (
@@ -149,8 +197,8 @@ function AuthenticatedRoute({ children }) {
         replace
         state={{
           mode: "login",
-          from: `${location.pathname}${location.search}${location.hash}`,
-          message: "Please login to access the delivery workspace.",
+          from: returnTo,
+          message: "Please log in or sign up before completing KYC.",
         }}
       />
     );
@@ -227,7 +275,7 @@ function App() {
           <Route
             path="delivery"
             element={(
-              <AuthenticatedRoute>
+              <AuthenticatedRoute message="Please log in to access the delivery workspace.">
                 <Delivery />
               </AuthenticatedRoute>
             )}
@@ -247,9 +295,36 @@ function App() {
 
             {/* 🔔 Notifications */}
             <Route path="notifications" element={<Notifications />} />
-            <Route path="/register-grower" element={<RegisterGrower />} />
-            <Route path="/register-buyer" element={<RegisterBuyer />} />
-            <Route path="/register-driver" element={<RegisterDriver />} />
+            <Route
+              path="/register-grower"
+              element={(
+                <AuthenticatedRoute
+                  requiredProfile="grower"
+                  message="Please log in or sign up to register as a grower."
+                >
+                  <RegisterGrower />
+                </AuthenticatedRoute>
+              )}
+            />
+            <Route
+              path="/register-buyer"
+              element={(
+                <AuthenticatedRoute
+                  requiredProfile="buyer"
+                  message="Please log in or sign up to register as a buyer."
+                >
+                  <RegisterBuyer />
+                </AuthenticatedRoute>
+              )}
+            />
+            <Route
+              path="/register-driver"
+              element={(
+                <AuthenticatedRoute message="Please log in or sign up to register as a driver or logistics partner.">
+                  <RegisterDriver />
+                </AuthenticatedRoute>
+              )}
+            />
             <Route
               path="/list-new-lot"
               element={(
@@ -261,9 +336,30 @@ function App() {
             <Route path="/mobile-capture/:sessionId" element={<MobileCapture />} />
             <Route path="/download-app" element={<DownloadApp />} />
             <Route path="/get-verified" element={<GetVerified />} />
-            <Route path="/kyc" element={<Kyc />} />
-            <Route path="/kyc/status" element={<Kyc />} />
-            <Route path="/profile/kyc" element={<Kyc />} />
+            <Route
+              path="/kyc"
+              element={(
+                <KycAccessRoute>
+                  <Kyc />
+                </KycAccessRoute>
+              )}
+            />
+            <Route
+              path="/kyc/status"
+              element={(
+                <KycAccessRoute>
+                  <Kyc />
+                </KycAccessRoute>
+              )}
+            />
+            <Route
+              path="/profile/kyc"
+              element={(
+                <KycAccessRoute>
+                  <Kyc />
+                </KycAccessRoute>
+              )}
+            />
             <Route path="/profiles/:businessType/:userId/records/:publicHistoryKey" element={<PublicBusinessProfile />} />
             <Route path="/profiles/:businessType/:userId" element={<PublicBusinessProfile />} />
             <Route path="/growers" element={<PublicProfileDirectory role="grower" />} />

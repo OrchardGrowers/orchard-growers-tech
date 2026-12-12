@@ -1,3 +1,4 @@
+import { AssistantLauncher } from "./IntelligentAssistant";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
@@ -473,6 +474,7 @@ export default function Navbar() {
                 <span className="absolute right-0 top-3 h-2 w-2 rounded-full bg-red-500" />
               )}
             </Link>
+            <AssistantLauncher />
           </div>
         </div>
       </header>

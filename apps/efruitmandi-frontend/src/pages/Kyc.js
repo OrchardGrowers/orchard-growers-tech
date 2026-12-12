@@ -79,6 +79,10 @@ const KYC_SECTION_UPLOAD_LABELS = {
   driver: ["drivingLicense"],
 };
 const validRoleTypes = new Set(["buyer", "grower", "driver"]);
+const normalizeKycRoleType = (roleType = "") => {
+  const normalized = String(roleType || "").trim().toLowerCase();
+  return normalized === "logistic" ? "driver" : normalized;
+};
 const roleTitleLabels = {
   buyer: "Buyer's Account",
   grower: "Grower's Account",
@@ -129,40 +133,6 @@ const DOCUMENT_PROGRESS_ITEMS = [
   },
   { label: "Driving License", key: "drivingLicense", requiredFor: ["driver"] },
 ];
-
-const resolveLockedRoleType = (user = {}, kyc = {}, routeRoleType = "") => {
-  const profiles = getProfileTypes(user);
-  const routeRole = String(routeRoleType || "").toLowerCase();
-  if (
-    validRoleTypes.has(routeRole) &&
-    (profiles.size === 0 || profiles.has(routeRole))
-  )
-    return routeRole;
-
-  const switchedMode = String(
-    localStorage.getItem("efruitmandiProfileMode") || "",
-  ).toLowerCase();
-  if (validRoleTypes.has(switchedMode) && profiles.has(switchedMode))
-    return switchedMode;
-
-  const userRole = String(user.role || "").toLowerCase();
-  if (
-    validRoleTypes.has(userRole) &&
-    (profiles.size === 0 || profiles.has(userRole))
-  )
-    return userRole;
-
-  const kycRole = String(kyc.roleType || "").toLowerCase();
-  if (
-    validRoleTypes.has(kycRole) &&
-    (profiles.size === 0 || profiles.has(kycRole))
-  )
-    return kycRole;
-
-  if (profiles.has("grower")) return "grower";
-  if (profiles.has("driver")) return "driver";
-  return "buyer";
-};
 
 const joinAddressParts = (...parts) =>
   parts
@@ -359,7 +329,17 @@ export default function Kyc() {
   const location = useLocation();
   const isQuoteIntent = location.state?.intent === "quote";
   const intentMessage = location.state?.message || "";
-  const routeRoleType = location.state?.roleType || "";
+  const routeRoleType = normalizeKycRoleType(
+    location.state?.roleType || new URLSearchParams(location.search).get("roleType") || "",
+  );
+  const getKycReturnPath = (roleType = routeRoleType) => {
+    const params = new URLSearchParams(location.search);
+    if (validRoleTypes.has(normalizeKycRoleType(roleType))) {
+      params.set("roleType", normalizeKycRoleType(roleType));
+    }
+    const search = params.toString();
+    return `${location.pathname}${search ? `?${search}` : ""}${location.hash}`;
+  };
   const [form, setForm] = useState(initialForm);
   const [uploads, setUploads] = useState({});
   const [existingDocuments, setExistingDocuments] = useState({});
@@ -378,10 +358,84 @@ export default function Kyc() {
   const [uploadingLabel, setUploadingLabel] = useState("");
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [draftReady, setDraftReady] = useState(false);
+  const [kycAccessState, setKycAccessState] = useState("checking");
+  const [kycAccessError, setKycAccessError] = useState("");
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
   const isInitialSubmission = kycStatus === "NOT_SUBMITTED";
   const isSectionEditable = (section) => isInitialSubmission || Boolean(sectionStates[section]?.editable);
   const canEdit = isInitialSubmission || Object.values(sectionStates).some((state) => state?.editable);
+  const redirectForKycAccessError = (error) => {
+    const status = Number(error?.response?.status || 0);
+    const code = error?.response?.data?.code || "";
+    const returnTo = getKycReturnPath();
+    const availableRoles = new Set(
+      (error?.response?.data?.availableProfileTypes || [])
+        .map(normalizeKycRoleType)
+        .filter((role) => validRoleTypes.has(role)),
+    );
+
+    if (status === 401) {
+      navigate("/profile", {
+        replace: true,
+        state: {
+          mode: "login",
+          from: returnTo,
+          message: "Please log in before completing KYC.",
+        },
+      });
+      return true;
+    }
+
+    if (code === "ROLE_PROFILE_REQUIRED") {
+      const roleType = normalizeKycRoleType(error?.response?.data?.roleType);
+      if (!routeRoleType && availableRoles.size) {
+        navigate("/profile-dashboard", {
+          replace: true,
+          state: {
+            notice:
+              "Select one of your registered profiles before opening its KYC page.",
+            kycReturnTo: returnTo,
+          },
+        });
+        return true;
+      }
+      const roleConflict =
+        (roleType === "buyer" && availableRoles.has("driver")) ||
+        (roleType === "driver" && availableRoles.has("buyer"));
+      if (validRoleTypes.has(roleType) && !roleConflict) {
+        navigate(`/register-${roleType}`, {
+          replace: true,
+          state: { from: getKycReturnPath(roleType) },
+        });
+      } else {
+        navigate("/profile-dashboard", {
+          replace: true,
+          state: {
+            notice:
+              "Choose one of your registered profiles before completing KYC.",
+            kycReturnTo: returnTo,
+          },
+        });
+      }
+      return true;
+    }
+
+    if (["PROFILE_REQUIRED", "ROLE_SELECTION_REQUIRED", "INVALID_ROLE_TYPE"].includes(code)) {
+      navigate("/profile-dashboard", {
+        replace: true,
+        state: {
+          notice:
+            code === "PROFILE_REQUIRED"
+              ? "First register as a Grower, Buyer, or Driver. Then complete KYC for that profile."
+                : "Select one of your registered profiles before opening its KYC page.",
+            kycReturnTo: returnTo,
+        },
+      });
+      return true;
+    }
+
+    return false;
+  };
   const IdTypeField = form.roleType === "driver" ? KycInput : SelectField;
   const requiredDocumentLabels =
     REQUIRED_DOCUMENT_LABELS_BY_ROLE[form.roleType] ||
@@ -445,17 +499,47 @@ export default function Kyc() {
   useEffect(() => {
     const loadKyc = async () => {
       try {
-        const requestedRoleType =
-          routeRoleType || localStorage.getItem("efruitmandiProfileMode") || "";
+        const requestedRoleType = routeRoleType;
         const res = await API.get("/kyc/me", {
           params: requestedRoleType ? { roleType: requestedRoleType } : {},
         });
         const user = res.data?.user || {};
         const kyc = res.data?.kyc || {};
-        const roleType =
-          routeRoleType === "buyer"
-            ? "buyer"
-            : resolveLockedRoleType(user, kyc, routeRoleType);
+        const registeredRoles = new Set(
+          Array.from(getProfileTypes(user))
+            .map(normalizeKycRoleType)
+            .filter((role) => validRoleTypes.has(role)),
+        );
+        if (!registeredRoles.size) {
+          navigate("/profile-dashboard", {
+            replace: true,
+            state: {
+              notice:
+                "First register as a Grower, Buyer, or Driver. Then complete KYC for that profile.",
+            },
+          });
+          return;
+        }
+        const responseRoleType = normalizeKycRoleType(kyc.roleType);
+        const roleType = registeredRoles.has(routeRoleType)
+          ? routeRoleType
+          : registeredRoles.has(requestedRoleType)
+            ? requestedRoleType
+            : registeredRoles.has(responseRoleType)
+              ? responseRoleType
+              : registeredRoles.size === 1
+                ? Array.from(registeredRoles)[0]
+                : "";
+        if (!roleType) {
+          navigate("/profile-dashboard", {
+            replace: true,
+            state: {
+              notice:
+                "Select one of your registered profiles before opening its KYC page.",
+            },
+          });
+          return;
+        }
         setCurrentUserId(user._id || user.id || "");
         const nextExistingDocuments = {
           idProof: kyc.idProofImage || kyc.aadhaarCardFileUrl || "",
@@ -516,10 +600,14 @@ export default function Kyc() {
         setSectionStates(res.data?.sectionStates || {});
         setPanUpdateRequired(Boolean(res.data?.panUpdateRequired));
         setDraftReady(true);
-      } catch {
-        setMessage("Please login to update KYC.");
-        setMessageIsError(true);
-        setDraftReady(true);
+        setKycAccessState("allowed");
+      } catch (error) {
+        if (!redirectForKycAccessError(error)) {
+          const errorMessage =
+            getApiErrorMessage(error, "We couldn't confirm your KYC access. Please try again.");
+          setKycAccessError(errorMessage);
+          setKycAccessState("error");
+        }
       }
     };
 
@@ -893,6 +981,7 @@ export default function Kyc() {
         `efruitmandiKycDraft:${currentUserId || getCurrentStoredUserId() || "guest"}:${form.roleType}`,
       );
     } catch (err) {
+      if (redirectForKycAccessError(err)) return;
       const apiFieldErrors = getApiFieldErrors(err);
       const captureError = getApiErrorMessage(err, "");
       if (["buyer", "grower"].includes(form.roleType) && /Captured document does not match|Wrong document detected|Document text could not be read clearly/.test(captureError)) {
@@ -916,6 +1005,26 @@ export default function Kyc() {
       setLoading(false);
     }
   };
+
+  if (kycAccessState !== "allowed") {
+    return (
+      <main className="flex min-h-[calc(100vh-120px)] w-full flex-col items-center justify-center gap-4 px-4 text-center">
+        <p className="text-sm font-semibold text-gray-700" role="status">
+          {kycAccessState === "checking"
+            ? "Checking your account and registered role for KYC..."
+            : kycAccessError || "KYC access could not be confirmed."}
+        </p>
+        {kycAccessState === "error" && (
+          <Link
+            to="/profile-dashboard"
+            className="rounded-full bg-green-700 px-4 py-2 text-sm font-bold text-white"
+          >
+            Go to Profile Dashboard
+          </Link>
+        )}
+      </main>
+    );
+  }
 
   return (
     <div

@@ -246,6 +246,11 @@ export default function ProfileDashboard() {
   const navigate = useNavigate();
   const routeLocation = useLocation();
   const locationState = routeLocation.state;
+  const pendingKycReturnTo =
+    typeof locationState?.kycReturnTo === "string" &&
+    /^\/(?:kyc(?:\/status)?|profile\/kyc)(?:[?#]|$)/.test(locationState.kycReturnTo)
+      ? locationState.kycReturnTo
+      : "";
   const hasAccessToken = Boolean(localStorage.getItem("accessToken"));
   const [profile, setProfile] = useState(null);
   const [notice, setNotice] = useState("");
@@ -461,6 +466,13 @@ export default function ProfileDashboard() {
   const switchProfileMode = (mode) => {
     setActiveProfileMode(mode);
     localStorage.setItem("efruitmandiProfileMode", mode);
+    if (pendingKycReturnTo) {
+      navigate(pendingKycReturnTo, {
+        replace: true,
+        state: { roleType: mode },
+      });
+      return;
+    }
     navigate(`/profile-dashboard?mode=${mode}`, { replace: true });
     setNotice(`Switched to ${mode} mode.`);
   };
@@ -1460,7 +1472,12 @@ export default function ProfileDashboard() {
                 return;
               }
 
-              navigate(option.path);
+              navigate(
+                option.path,
+                pendingKycReturnTo
+                  ? { state: { from: pendingKycReturnTo } }
+                  : undefined,
+              );
             }}
           />
         )}
