@@ -2551,7 +2551,7 @@ function App() {
       login: 'Login',
       signup: 'Create Admin Account',
       forgot: 'Send Reset Link',
-      reset: 'Reset Password',
+      reset: 'Save New Password',
     };
     const handleAuthSubmit =
       authMode === 'signup'
@@ -2563,14 +2563,17 @@ function App() {
             : login;
 
     return (
-      <div className={`admin-auth-page min-h-screen bg-slate-950 px-4 text-slate-100 ${authMode === 'signup' ? 'py-2 sm:py-3' : 'py-6 sm:py-10'}`}>
+      <div className={`admin-auth-page box-border min-h-screen w-full min-w-0 max-w-full bg-slate-950 px-3 text-slate-100 sm:px-4 ${authMode === 'signup' ? 'py-2 sm:py-3' : 'py-4 sm:py-10'}`}>
         <InstallAppPrompt />
+        <p className="admin-orientation-hint mx-auto mb-2 w-full max-w-md rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-center text-xs text-slate-300">
+          For a wider view, turn your phone sideways. Pinch with two fingers to zoom.
+        </p>
         <form
           onSubmit={handleAuthSubmit}
           autoComplete={authMode === 'login' ? 'off' : undefined}
-          className={`mx-auto max-w-md rounded-2xl border border-slate-800 bg-slate-900 shadow-xl ${authMode === 'signup' ? 'p-4' : 'p-6'}`}
+          className={`admin-auth-form mx-auto w-full min-w-0 max-w-md rounded-2xl border border-slate-800 bg-slate-900 shadow-xl ${authMode === 'signup' ? 'p-4' : 'p-4 sm:p-6'}`}
         >
-          <p className={`${authMode === 'signup' ? 'text-xs' : 'text-sm'} text-center font-bold tracking-[0.25em] text-emerald-400`}>
+          <p className={`${authMode === 'signup' ? 'text-xs' : 'text-[11px] sm:text-sm'} text-center font-bold tracking-[0.2em] text-emerald-400 sm:tracking-[0.25em]`}>
             Welcome To Orchard Growers Private Limited
           </p>
           <h1 className={`${authMode === 'signup' ? 'mt-2 text-xl' : 'mt-3 text-2xl'} text-center font-bold text-white`}>{authFormTitle[authMode]}</h1>
@@ -2582,7 +2585,7 @@ function App() {
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 autoComplete="name"
-                className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 outline-none focus:border-emerald-400"
+                className="mt-1.5 h-11 w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-3 text-base outline-none focus:border-emerald-400"
               />
             </label>
           )}
@@ -2596,7 +2599,7 @@ function App() {
                 setOtpCooldown(0);
               }}
               autoComplete="email"
-              className={`${authMode === 'signup' ? 'mt-1.5' : 'mt-2'} w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 outline-none focus:border-emerald-400`}
+              className={`${authMode === 'signup' ? 'mt-1.5' : 'mt-2'} h-11 w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-3 text-base outline-none focus:border-emerald-400`}
             />
           </label>
           {(authMode === 'login' || authMode === 'signup') && (
@@ -2610,20 +2613,20 @@ function App() {
                     setOtpVerifiedEmail('');
                   }}
                   autoComplete="one-time-code"
-                  className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 outline-none focus:border-emerald-400"
+                  className="h-11 min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 text-base outline-none focus:border-emerald-400"
                 />
                 <button
                   type="button"
                   onClick={sendAdminOtp}
                   disabled={otpCooldown > 0}
-                  className="rounded-lg border border-emerald-600 px-3 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-950 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="h-11 shrink-0 rounded-lg border border-emerald-600 px-2.5 text-xs font-bold text-emerald-300 hover:bg-emerald-950 disabled:cursor-not-allowed disabled:opacity-60 sm:px-3"
                 >
                   {otpCooldown > 0 ? `${otpCooldown}s` : 'OTP'}
                 </button>
                 <button
                   type="button"
                   onClick={verifyAdminOtp}
-                  className="rounded-lg bg-slate-800 px-3 py-2 text-xs font-bold text-white hover:bg-slate-700"
+                  className="h-11 shrink-0 rounded-lg bg-slate-800 px-2.5 text-xs font-bold text-white hover:bg-slate-700 sm:px-3"
                 >
                   Verify
                 </button>
@@ -2637,7 +2640,7 @@ function App() {
                 value={resetToken}
                 onChange={(event) => setResetToken(event.target.value)}
                 autoComplete="one-time-code"
-                className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 outline-none focus:border-emerald-400"
+                className="mt-2 h-11 w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-3 text-base outline-none focus:border-emerald-400"
               />
             </label>
           )}
@@ -2649,7 +2652,7 @@ function App() {
                 type="password"
                 onChange={(event) => setPassword(event.target.value)}
                 autoComplete={authMode === 'login' ? 'off' : 'new-password'}
-                className={`${authMode === 'signup' ? 'mt-1.5' : 'mt-2'} w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 outline-none focus:border-emerald-400`}
+                className={`${authMode === 'signup' ? 'mt-1.5' : 'mt-2'} h-11 w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-3 text-base outline-none focus:border-emerald-400`}
               />
             </label>
           )}
@@ -2661,32 +2664,27 @@ function App() {
                 type="password"
                 onChange={(event) => setConfirmPassword(event.target.value)}
                 autoComplete="new-password"
-                className={`${authMode === 'signup' ? 'mt-1.5' : 'mt-2'} w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 outline-none focus:border-emerald-400`}
+                className={`${authMode === 'signup' ? 'mt-1.5' : 'mt-2'} h-11 w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-3 text-base outline-none focus:border-emerald-400`}
               />
             </label>
           )}
-          <button className={`${authMode === 'signup' ? 'mt-3 py-2.5' : 'mt-6 py-3'} w-full rounded-lg bg-emerald-600 text-sm font-bold text-white hover:bg-emerald-500`}>
+          <button className={`${authMode === 'signup' ? 'mt-3' : 'mt-6'} min-h-12 w-full rounded-lg bg-emerald-600 px-3 text-sm font-bold text-white hover:bg-emerald-500`}>
             {authButtonLabel[authMode]}
           </button>
-          <div className={`${authMode === 'signup' ? 'mt-2 gap-y-1 text-xs' : 'mt-4 gap-y-2 text-sm'} flex flex-wrap items-center justify-center gap-x-4 font-semibold`}>
+          <div className={`${authMode === 'signup' ? 'mt-2 gap-y-1 text-xs' : 'mt-4 gap-y-1 text-xs sm:gap-y-2 sm:text-sm'} flex flex-wrap items-center justify-center gap-x-1.5 font-semibold sm:gap-x-3`}>
             {authMode !== 'login' && (
-              <button type="button" onClick={() => switchAuthMode('login')} className="text-emerald-400 hover:text-emerald-300">
+              <button type="button" onClick={() => switchAuthMode('login')} className="min-h-11 px-2 text-emerald-400 hover:text-emerald-300">
                 Login
               </button>
             )}
             {authMode !== 'signup' && (
-              <button type="button" onClick={() => switchAuthMode('signup')} className="text-emerald-400 hover:text-emerald-300">
+              <button type="button" onClick={() => switchAuthMode('signup')} className="min-h-11 px-2 text-emerald-400 hover:text-emerald-300">
                 Signup
               </button>
             )}
             {authMode !== 'forgot' && (
-              <button type="button" onClick={() => switchAuthMode('forgot')} className="text-emerald-400 hover:text-emerald-300">
+              <button type="button" onClick={() => switchAuthMode('forgot')} className="min-h-11 px-2 text-emerald-400 hover:text-emerald-300">
                 Forgot Password
-              </button>
-            )}
-            {authMode !== 'reset' && (
-              <button type="button" onClick={() => switchAuthMode('reset')} className="text-emerald-400 hover:text-emerald-300">
-                Reset Password
               </button>
             )}
           </div>
