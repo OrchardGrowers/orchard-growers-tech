@@ -41,7 +41,7 @@ body {
   overflow: hidden;
 }
 
-.admin-auth-page {
+#root .admin-auth-page {
   height: 100vh;
   height: 100dvh;
   min-height: 100vh;
