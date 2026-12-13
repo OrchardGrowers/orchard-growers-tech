@@ -4,6 +4,7 @@ const ticketMessageSchema = new mongoose.Schema(
   {
     authorAdmin: { type: mongoose.Schema.Types.ObjectId, ref: "Admin" },
     authorUser: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    author: { type: String, enum: ["USER", "ASSISTANT", "SUPPORT"] },
     message: { type: String, trim: true, required: true },
     attachments: { type: [mongoose.Schema.Types.Mixed], default: [] },
     isInternal: { type: Boolean, default: false },
@@ -42,6 +43,10 @@ const erpSupportTicketSchema = new mongoose.Schema(
     },
     openedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", index: true },
     assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", index: true },
+    humanSupportRequested: { type: Boolean, default: true, index: true },
+    contactName: { type: String, trim: true },
+    contactEmail: { type: String, trim: true, lowercase: true },
+    contactPhone: { type: String, trim: true },
     chatAccessTokenHash: { type: String, select: false },
     chatAccessTokenExpiresAt: { type: Date, select: false },
     relatedOrder: { type: mongoose.Schema.Types.ObjectId, ref: "Order", index: true },

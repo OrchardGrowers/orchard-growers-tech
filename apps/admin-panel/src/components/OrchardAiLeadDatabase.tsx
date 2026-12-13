@@ -142,6 +142,7 @@ type OrchardAiLeadDatabaseProps = {
   apiBase: string;
   authHeaders: Record<string, string>;
   admins: AdminOption[];
+  canDelete: boolean;
 };
 
 const leadTypes: LeadType[] = [
@@ -321,6 +322,7 @@ export default function OrchardAiLeadDatabase({
   apiBase,
   authHeaders,
   admins,
+  canDelete,
 }: OrchardAiLeadDatabaseProps) {
   const endpoint = `${apiBase}/admin/orchard-ai/leads`;
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -1107,7 +1109,7 @@ Orchard Growers`;
             setActiveLead(null);
           }}
           onEdit={openEditForm}
-          onDelete={deleteLead}
+          onDelete={canDelete ? deleteLead : undefined}
         />
       )}
 
@@ -1505,7 +1507,7 @@ function LeadDetailsDrawer({
   deleting: boolean;
   onClose: () => void;
   onEdit: (lead: Lead) => void;
-  onDelete: (lead: Lead) => void;
+  onDelete?: (lead: Lead) => void;
 }) {
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -1616,14 +1618,14 @@ function LeadDetailsDrawer({
         </div>
 
         <div className="flex flex-wrap justify-end gap-2 border-t border-slate-800 p-4">
-          <button
+          {onDelete && <button
             type="button"
             onClick={() => onDelete(lead)}
             disabled={deleting}
             className="rounded-lg bg-rose-700 px-4 py-2 text-sm font-bold text-white hover:bg-rose-600 disabled:opacity-50"
           >
             {deleting ? 'Deleting...' : 'Delete Lead'}
-          </button>
+          </button>}
           <button
             type="button"
             onClick={() => onEdit(lead)}

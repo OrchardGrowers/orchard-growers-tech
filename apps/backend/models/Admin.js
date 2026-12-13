@@ -2,6 +2,18 @@ import mongoose from "mongoose";
 
 const adminSchema = new mongoose.Schema({
   name: String,
+  designation: { type: String, trim: true },
+  employeeId: {
+    type: String,
+    trim: true,
+    uppercase: true,
+    sparse: true,
+    unique: true,
+  },
+  profileImage: { type: String, trim: true },
+  supportChatIsLive: { type: Boolean, default: false, index: true },
+  supportChatLiveSinceAt: Date,
+  supportChatLastSeenAt: Date,
   email: {
     type: String,
     unique: true,
@@ -39,6 +51,10 @@ const adminSchema = new mongoose.Schema({
   canManageClassIII: {
     type: Boolean,
     default: false,
+  },
+  accountType: {
+    type: String,
+    enum: ["ADMIN", "EMPLOYEE"],
   },
   businessMailAccess: {
     enabled: {

@@ -1,7 +1,7 @@
 {
-  "name": "Orchard Growers Admin Panel",
-  "short_name": "Admin Panel",
-  "description": "Admin operations panel for Orchard Growers and eFruitMandi.",
+  "name": "Orchard Growers Management Panel",
+  "short_name": "OGMP",
+  "description": "OGMP centralizes corporate administration, operations, finance, inventory, and eFruitMandi management in one internal panel.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

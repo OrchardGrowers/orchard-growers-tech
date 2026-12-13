@@ -1,6 +1,7 @@
 import Admin from "../models/Admin.js";
 
 const normalizeEmail = (email = "") => String(email || "").trim().toLowerCase();
+const normalizeEmployeeId = (employeeId = "") => String(employeeId || "").trim().toUpperCase();
 const maskEmail = (email = "") => {
   const [name = "", domain = ""] = normalizeEmail(email).split("@");
   return `${name.slice(0, 2)}***@${domain}`;
@@ -44,8 +45,13 @@ export const seedAdminFromEnv = async () => {
     }
 
     const email = normalizeEmail(rawEmail);
+    const employeeId = normalizeEmployeeId(process.env.ADMIN_SEED_EMPLOYEE_ID);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       console.warn(`[admin-seed] ADMIN_SEED_EMAIL is not a valid email: ${rawEmail}`);
+      return null;
+    }
+    if (!/^[A-Z0-9][A-Z0-9./_-]{2,63}$/.test(employeeId)) {
+      console.warn("[admin-seed] A valid ADMIN_SEED_EMPLOYEE_ID is required; skipping admin seed.");
       return null;
     }
 
@@ -53,8 +59,21 @@ export const seedAdminFromEnv = async () => {
     const adminClass = mapAdminClass(process.env.ADMIN_SEED_CLASS || "CLASS_I");
     const status = mapStatus(process.env.ADMIN_SEED_STATUS || "ACTIVE");
 
-    const existing = await Admin.findOne({ email }).select("_id role status password hasPassword adminClass");
+    const existing = await Admin.findOne({ email }).select("_id email employeeId designation role status password hasPassword adminClass");
     if (existing) {
+      if (existing.employeeId && normalizeEmployeeId(existing.employeeId) !== employeeId) {
+        console.warn("[admin-seed] Existing admin Employee ID differs from ADMIN_SEED_EMPLOYEE_ID; leaving the record unchanged.", {
+          email: maskEmail(email),
+        });
+        return null;
+      }
+      if (!existing.employeeId) {
+        existing.employeeId = employeeId;
+        await existing.save();
+        console.log("[admin-seed] Linked the configured Employee ID to the existing admin.", {
+          email: maskEmail(email),
+        });
+      }
       console.log("[admin-seed] Admin already exists; skipping creation.", {
         email: maskEmail(email),
         role: existing.role,
@@ -68,6 +87,8 @@ export const seedAdminFromEnv = async () => {
     const admin = await Admin.create({
       name: defaultNameFromEmail(email),
       email,
+      employeeId,
+      designation: String(process.env.ADMIN_SEED_DESIGNATION || "").trim(),
       role,
       adminClass,
       status,

@@ -27,7 +27,16 @@ import {
 import {
   addUserChatbotMessage,
   createChatbotSupportTicket,
+  createChatbotAssistantSession,
   getUserChatbotConversation,
+  listMyChatbotSupportHistory,
+  getMyChatbotSupportConversation,
+  addMyChatbotSupportMessage,
+  addMyChatbotAssistantMessage,
+  addUserChatbotAssistantMessage,
+  handoffChatbotSupportTicket,
+  handoffMyChatbotSupportTicket,
+  listLiveChatSupportAgents,
 } from "../controllers/chatbotSupportController.js";
 import { createRateLimiter } from "../middleware/rateLimit.js";
 
@@ -55,13 +64,38 @@ const chatbotConversationMessageLimiter = createRateLimiter({
   keyPrefix: "efruitmandi-chatbot-conversation-message",
   message: "Too many conversation messages. Please try again later.",
 });
+const chatbotAssistantSessionLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  lockMs: 15 * 60 * 1000,
+  max: 20,
+  keyPrefix: "efruitmandi-chatbot-assistant-session",
+  message: "Too many new chats. Please try again later.",
+});
+const chatbotAssistantMessageLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  lockMs: 15 * 60 * 1000,
+  max: 100,
+  keyPrefix: "efruitmandi-chatbot-assistant-message",
+  message: "Too many assistant messages. Please try again later.",
+});
+const optionalStrictUserAuth = (req, res, next) =>
+  req.headers.authorization ? protect(req, res, next) : next();
 
 router.get("/public-profiles", getPublicProfiles);
 router.get("/public-profile-locations", getPublicProfileLocations);
 router.get("/public-fruit-discovery", getPublicFruitDiscovery);
 router.get("/public-profiles/by-slug/:businessType/:slug", getPublicProfileBySlug);
 router.get("/public-profiles/:businessType/:userId", getPublicProfileById);
-router.post("/chatbot-support", chatbotSupportLimiter, wrapAsync(createChatbotSupportTicket));
+router.get("/chatbot-support/agents", wrapAsync(listLiveChatSupportAgents));
+router.post("/chatbot-support/session", optionalStrictUserAuth, chatbotAssistantSessionLimiter, wrapAsync(createChatbotAssistantSession));
+router.get("/chatbot-support/history", protect, chatbotConversationReadLimiter, wrapAsync(listMyChatbotSupportHistory));
+router.get("/chatbot-support/history/:ticketNumber/conversation", protect, chatbotConversationReadLimiter, wrapAsync(getMyChatbotSupportConversation));
+router.post("/chatbot-support/history/:ticketNumber/messages", protect, chatbotConversationMessageLimiter, wrapAsync(addMyChatbotSupportMessage));
+router.post("/chatbot-support/history/:ticketNumber/assistant-message", protect, chatbotAssistantMessageLimiter, wrapAsync(addMyChatbotAssistantMessage));
+router.post("/chatbot-support/history/:ticketNumber/handoff", protect, chatbotSupportLimiter, wrapAsync(handoffMyChatbotSupportTicket));
+router.post("/chatbot-support", optionalStrictUserAuth, chatbotSupportLimiter, wrapAsync(createChatbotSupportTicket));
+router.post("/chatbot-support/:ticketNumber/assistant-message", chatbotAssistantMessageLimiter, wrapAsync(addUserChatbotAssistantMessage));
+router.post("/chatbot-support/:ticketNumber/handoff", chatbotSupportLimiter, wrapAsync(handoffChatbotSupportTicket));
 router.get(
   "/chatbot-support/:ticketNumber/conversation",
   chatbotConversationReadLimiter,

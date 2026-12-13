@@ -1,61 +1,58 @@
-# Orchard Growers Admin Panel
+# Admin Panel
 
-This static admin panel lists Get Verified requests submitted from the main app.
+This React 18 and Vite app is a unified internal operations UI for Orchard Growers and eFruitMandi. The route/tab map, authentication state, role permissions, and panel rendering are currently concentrated in [src/App.tsx](src/App.tsx).
 
-Host this folder on the admin subdomain, for example:
+## Authentication and role access
 
-```text
-https://admin.efruitmandi.live
-```
+The app has OTP-assisted admin sign-in and password flows. The frontend stores an admin token and applies a role-based tab map; the backend independently requires authentication, an active admin account, and authorized roles for data operations. Frontend tab hiding is not the backend permission boundary.
 
-By default it calls the API at the same root domain without the `admin.` prefix:
+The code defines SUPER_ADMIN, ADMIN, UNIT_MANAGER, INVENTORY_MANAGER, SALES_EXECUTIVE, PURCHASE_MANAGER, FINANCE_MANAGER, VERIFICATION_OFFICER, SUPPORT_EXECUTIVE, VIEWER, and EMPLOYEE roles. Backend route policies further distinguish read, write, verification, settings, and admin-management permissions. Admin login/signup/OTP/reset endpoints are public authentication actions; operational endpoints use admin middleware.
 
-```text
-https://efruitmandi.live/api
-```
+The controller reads MASTER_ADMIN_EMAIL and MASTER_ADMIN_PASSWORD for a master-login path. The backend admin seed service reads ADMIN_SEED_EMAIL, ADMIN_SEED_ROLE, ADMIN_SEED_CLASS, and ADMIN_SEED_STATUS. These are names only; no values belong in this README. The panel API client reads VITE_API_BASE_URL or VITE_API_URL. The frontend reports an unconfigured API URL when neither resolves to a usable API base.
 
-## Admin roles
+## Operational modules and implementation status
 
-- Admin1: `SUPER_ADMIN`. Uses master login credentials assigned by the developer team through backend environment variables.
-- Admin2: `ADMIN`. Can cross-check and manage users, growers, buyers, logistics profiles, and verification requests.
-- Admin3: `EMPLOYEE`. Can cross-check and manage users, growers, buyers, logistics profiles, and verification requests.
+Server-backed routes and panels include user/profile management, KYC and OG verification, product management, eFruit lots, quotations, orders, mandi commodities/rates, ERP records, logistics, Business Mail, career applications, Orchard AI lead routes, and OG Agent tools. Backend admin routes enforce permissions; see [admin routes](../backend/routes/adminRoutes.js), [logistics routes](../backend/routes/logisticsRoutes.js), and [OG Agent routes](../backend/routes/ogAgentRoutes.js).
 
-Set these backend environment variables for the master login:
+The panel is mixed-status rather than a single complete ERP:
 
-```text
-MASTER_ADMIN_EMAIL=admin1@efruitmandi.live
-MASTER_ADMIN_PASSWORD=change-this-password
-```
+- Several views combine a ModulePlanPanel with a working data panel, including lots, quotes, and mandi commodities.
+- Some tabs render plan panels without a corresponding operational view in the current tab switch, including staff users, customers, eFruit settings, system settings, and download app.
+- Orchard units are stored in browser localStorage under orchard_units. The panel's Orchard invoice flow stores invoice records under orchard_invoices and describes them as saved locally. These records are browser-local, not shared backend records.
+- Business Mail, careers, logistics, KYC, and other server-backed screens still depend on API configuration, role permissions, and external integration setup. Their production availability is not implied by the UI.
 
-Admin1 can create, terminate, restore, and delete Admin2/Admin3 accounts from the admin panel.
+The panel includes Vercel SPA rewrite configuration. A hosting domain, deployed revision, external mail/payment provider availability, and live admin permissions cannot be confirmed from this repository.
 
-## Local testing
+## Local scripts
 
-Run the services locally:
+Commands from this app's package manifest:
 
-```text
-Backend API: http://localhost:5000
-Main frontend: http://localhost:3000
-Admin panel: http://localhost:4173
-```
+- npm run dev: start Vite development server.
+- npm run build: run TypeScript compilation and Vite build.
+- npm start or npm run preview: serve the built panel with Vite preview.
+- npm run lint: lint TypeScript/TSX source.
+- npm test: run the Vitest command.
 
-For local Admin1 login, add the master credentials to `backend/.env`, restart the backend, then open `http://localhost:4173`:
+## OGMP personnel classes and permissions
 
-```text
-MASTER_ADMIN_EMAIL=admin1@efruitmandi.live
-MASTER_ADMIN_PASSWORD=your-developer-team-password
-```
+OGMP stores personnel category separately from the operational role or department. The category controls assignment authority; an employee's role controls the modules used for their work.
 
-The local admin panel automatically calls:
+### Admin classes
 
-```text
-http://localhost:5000/api
-```
+- **Class I Admins:** Founders. They can manage OGMP accounts across all classes, assign Admins and Employees in any class, approve or reject new accounts, and permanently delete other active profiles. An operator cannot delete their own account.
+- **Class II Admins:** Co-founders, investors, and Board of Directors. They can assign Class III Admins and Employees in any employee class. They cannot assign or manage Class I or Class II Admin accounts, and cannot permanently delete profiles.
+- **Class III Admins:** Senior employees and policy makers. They can assign Class III Admins and Employees in any employee class, and manage employee accounts. They cannot manage Class III Admin peers or permanently delete profiles.
 
-To override the API URL, set this before the script loads:
+Only Class I Admins approve or reject new accounts. Higher classes may restore access for lower classes: Class II may restore Class III Admins and Employees; Class III may restore Employees. Class I may restore any class. Suspension and termination remain reversible status changes; permanent profile deletion is restricted to Class I Admins.
 
-```html
-<script>
-  window.API_BASE_URL = "https://your-api-domain.com/api";
-</script>
-```
+### Employee classes
+
+- **Class I Employees:** Employees responsible for a particular unit or branch.
+- **Class II Employees:** Permanent staff working under Class I Employees.
+- **Class III Employees:** Temporary or daily-wage staff working under Class I or Class II Employees.
+
+Employees cannot assign Admin or Employee accounts. Their operational role determines their available work modules. Unit or branch-specific data access, including scoping a unit head to that branch's Inventory and Billing records, is planned for a later phase.
+
+### Module access boundary
+
+The panel can display the full OGMP navigation to Admin classes, while a small number of separately protected integrations retain their own API authorization rules. The OG Agent developer area remains governed by its dedicated permissions.

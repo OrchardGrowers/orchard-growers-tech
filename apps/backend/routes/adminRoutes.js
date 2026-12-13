@@ -37,6 +37,7 @@ import {
   suspendAdmin,
   terminateAdmin,
   updateAdmin,
+  updateOwnAdminProfile,
   updateOrderLogistics,
   updateKycStatusByAdmin,
   updateKycRequestByAdmin,
@@ -76,13 +77,41 @@ import {
 import { getUserVerificationFeedbackByAdmin } from "../controllers/notificationController.js";
 import {
   addAdminChatbotReply,
+  getAdminChatSupportPresence,
   getAdminChatbotConversation,
   updateAdminChatbotTicketStatus,
+  updateAdminChatSupportPresence,
 } from "../controllers/chatbotSupportController.js";
 
 const router = express.Router();
 const wrapAsync = (handler) => (req, res, next) =>
   Promise.resolve(handler(req, res, next)).catch(next);
+const ADMIN_CLASS_BY_ROLE = {
+  SUPER_ADMIN: "CLASS_I",
+  ADMIN: "CLASS_I",
+  UNIT_MANAGER: "CLASS_II",
+  INVENTORY_MANAGER: "CLASS_II",
+  SALES_EXECUTIVE: "CLASS_III",
+  PURCHASE_MANAGER: "CLASS_II",
+  FINANCE_MANAGER: "CLASS_II",
+  VERIFICATION_OFFICER: "CLASS_II",
+  SUPPORT_EXECUTIVE: "CLASS_III",
+  VIEWER: "CLASS_III",
+  EMPLOYEE: "CLASS_III",
+};
+const ADMIN_CLASS_BY_EMAIL = new Map([
+  ...["pawann@orchardgrowers.in", "founder@orchardgrowers.in", "adminho@orchardgrowers.in", "komal@orchardgrowers.in"].map((email) => [email, "CLASS_I"]),
+  ...["testadminclassii@orchardgrowers.in", "hr.ho@orchardgrowers.in", "invest@orchardgrowers.in", "careers@orchardgrowers.in", "grievance@orchardgrowers.in"].map((email) => [email, "CLASS_II"]),
+  ...["testadminclassiii@orchardgrowers.in", "sales.ffccbb@orchardgrowers.in"].map((email) => [email, "CLASS_III"]),
+]);
+const getAdminClass = (admin) => admin?.adminClass || ADMIN_CLASS_BY_EMAIL.get(String(admin?.email || "").trim().toLowerCase()) || ADMIN_CLASS_BY_ROLE[admin?.role] || "";
+const getAdminAccountType = (admin) => {
+  if (admin?.role === "EMPLOYEE") return "EMPLOYEE";
+  const storedType = String(admin?.accountType || "").trim().toUpperCase();
+  if (storedType === "ADMIN" || storedType === "EMPLOYEE") return storedType;
+  const email = String(admin?.email || "").trim().toLowerCase();
+  return ["ADMIN", "SUPER_ADMIN"].includes(admin?.role) || ADMIN_CLASS_BY_EMAIL.has(email) ? "ADMIN" : "EMPLOYEE";
+};
 const adminOtpLimiter = createRateLimiter({
   keyPrefix: "admin-otp",
   windowMs: 10 * 60 * 1000,
@@ -99,23 +128,10 @@ const adminOtpVerifyLimiter = createRateLimiter({
 });
 
 export const ensureActiveAdmin = async (req, res, next) => {
-  const admin = await Admin.findById(req.user.id).select("_id name email status role adminClass canManageClassIII");
+  const admin = await Admin.findById(req.user.id).select("_id name email status role adminClass accountType canManageClassIII");
 
   const validClasses = new Set(["CLASS_I", "CLASS_II", "CLASS_III"]);
-  const roleClass = {
-    SUPER_ADMIN: "CLASS_I",
-    ADMIN: "CLASS_I",
-    UNIT_MANAGER: "CLASS_II",
-    INVENTORY_MANAGER: "CLASS_II",
-    SALES_EXECUTIVE: "CLASS_III",
-    PURCHASE_MANAGER: "CLASS_II",
-    FINANCE_MANAGER: "CLASS_II",
-    VERIFICATION_OFFICER: "CLASS_II",
-    SUPPORT_EXECUTIVE: "CLASS_III",
-    VIEWER: "CLASS_III",
-    EMPLOYEE: "CLASS_III",
-  };
-  const adminClass = admin?.adminClass || roleClass[admin?.role] || "";
+  const adminClass = getAdminClass(admin);
 
   if (!admin || admin.status !== "ACTIVE" || !ADMIN_ACCESS_ROLES.includes(admin.role) || !validClasses.has(adminClass)) {
     return res.status(403).json({ msg: "Admin account is not active" });
@@ -137,7 +153,6 @@ const ADMIN_ACCESS_ROLES = [
   "VIEWER",
   "EMPLOYEE",
 ];
-const ADMIN_MANAGEMENT_ROLES = ["SUPER_ADMIN"];
 const ANALYTICS_ROLES = ADMIN_ACCESS_ROLES;
 const USER_READ_ROLES = ADMIN_ACCESS_ROLES;
 const USER_WRITE_ROLES = ["SUPER_ADMIN", "ADMIN", "VERIFICATION_OFFICER", "SUPPORT_EXECUTIVE", "EMPLOYEE"];
@@ -149,7 +164,21 @@ const VERIFICATION_READ_ROLES = ADMIN_ACCESS_ROLES;
 const VERIFICATION_WRITE_ROLES = ["SUPER_ADMIN", "ADMIN", "VERIFICATION_OFFICER", "EMPLOYEE"];
 const ERP_READ_ROLES = ADMIN_ACCESS_ROLES;
 const SUPPORT_CHAT_ROLES = ["SUPER_ADMIN", "ADMIN", "SUPPORT_EXECUTIVE"];
-const requireRoles = (...roles) => authorize(...roles);
+const requireRoles = (...roles) => {
+  const roleGuard = authorize(...roles);
+  return (req, res, next) => {
+    const isClassAdmin = getAdminAccountType(req.admin) === "ADMIN" &&
+      ["CLASS_I", "CLASS_II", "CLASS_III"].includes(getAdminClass(req.admin));
+    if (isClassAdmin) return next();
+    return roleGuard(req, res, next);
+  };
+};
+const requireClassIAdmin = (req, res, next) => {
+  if (getAdminClass(req.admin) !== "CLASS_I" || getAdminAccountType(req.admin) !== "ADMIN") {
+    return res.status(403).json({ msg: "Only Class I Admins can delete records" });
+  }
+  return next();
+};
 const ADMIN_PRODUCT_IMAGE_MIME_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
 const adminOnly = [
   protect,
@@ -168,6 +197,16 @@ const adminProductImageUpload = multer({
     files: 10,
     fileSize: 8 * 1024 * 1024,
   },
+});
+const adminProfileImageUpload = multer({
+  storage: multer.memoryStorage(),
+  fileFilter: (req, file, cb) => {
+    if (ADMIN_PRODUCT_IMAGE_MIME_TYPES.has(file.mimetype)) return cb(null, true);
+    const error = new Error("Only JPG, PNG, or WebP profile images are allowed");
+    error.statusCode = 400;
+    return cb(error);
+  },
+  limits: { files: 1, fileSize: 5 * 1024 * 1024 },
 });
 
 const cleanText = (value = "") => String(value || "").replace(/\s+/g, " ").trim();
@@ -193,6 +232,7 @@ router.post("/verify-otp", adminOtpVerifyLimiter, wrapAsync(verifyAdminOtp));
 router.post("/forgot-password", wrapAsync(requestAdminPasswordReset));
 router.post("/reset-password", wrapAsync(resetAdminPassword));
 
+router.patch("/profile", ...adminOnly, adminProfileImageUpload.single("profileImage"), wrapAsync(updateOwnAdminProfile));
 router.use("/business-mail", ...adminOnly, adminBusinessMailRoutes);
 router.use("/career-applications", ...adminOnly, adminCareerApplicationsRoutes);
 
@@ -206,6 +246,8 @@ router.get("/erp/accounting/ledger", ...adminOnly, requireRoles(...ERP_READ_ROLE
 router.get("/erp/audit/events", ...adminOnly, requireRoles(...ERP_READ_ROLES), wrapAsync(listAdminErpAuditEvents));
 router.get("/erp/notifications", ...adminOnly, requireRoles(...ERP_READ_ROLES), wrapAsync(listAdminErpNotificationLogs));
 router.get("/erp/support/tickets", ...adminOnly, requireRoles(...ERP_READ_ROLES), wrapAsync(listAdminErpSupportTickets));
+router.get("/erp/support/presence", ...adminOnly, requireRoles(...SUPPORT_CHAT_ROLES), wrapAsync(getAdminChatSupportPresence));
+router.patch("/erp/support/presence", ...adminOnly, requireRoles(...SUPPORT_CHAT_ROLES), wrapAsync(updateAdminChatSupportPresence));
 router.get("/erp/support/chatbot-inbox", ...adminOnly, requireRoles(...SUPPORT_CHAT_ROLES), wrapAsync(listAdminChatbotSupportInbox));
 router.get("/erp/support/tickets/:ticketNumber/conversation", ...adminOnly, requireRoles(...SUPPORT_CHAT_ROLES), wrapAsync(getAdminChatbotConversation));
 router.post("/erp/support/tickets/:ticketNumber/messages", ...adminOnly, requireRoles(...SUPPORT_CHAT_ROLES), wrapAsync(addAdminChatbotReply));
@@ -222,20 +264,20 @@ router.patch("/admins/:id/suspend", ...adminOnly, wrapAsync(suspendAdmin));
 router.patch("/admins/:id/activate", ...adminOnly, wrapAsync(activateAdmin));
 router.patch("/admins/:id/class", ...adminOnly, wrapAsync(changeAdminClass));
 router.patch("/admins/:id/reset-password", ...adminOnly, wrapAsync(resetManagedAdminPassword));
-router.delete("/admins/:id", ...adminOnly, requireRoles(...ADMIN_MANAGEMENT_ROLES), wrapAsync(deleteAdmin));
+router.delete("/admins/:id", ...adminOnly, requireClassIAdmin, wrapAsync(deleteAdmin));
 
 router.get("/users", ...adminOnly, requireRoles(...USER_READ_ROLES), wrapAsync(listUsers));
 router.patch("/users/:id", ...adminOnly, requireRoles(...USER_WRITE_ROLES), wrapAsync(updateUserByAdmin));
 router.post("/users/:id/feature-profile", ...adminOnly, requireRoles(...USER_WRITE_ROLES), wrapAsync(featureUserProfileByAdmin));
 router.patch("/users/:id/status", ...adminOnly, requireRoles(...USER_WRITE_ROLES), wrapAsync(setUserStatusByAdmin));
 router.get("/users/:id/verification-feedback", ...adminOnly, requireRoles(...VERIFICATION_READ_ROLES), wrapAsync(getUserVerificationFeedbackByAdmin));
-router.delete("/users/:id", ...adminOnly, requireRoles("SUPER_ADMIN", "ADMIN"), wrapAsync(deleteUserByAdmin));
+router.delete("/users/:id", ...adminOnly, requireClassIAdmin, wrapAsync(deleteUserByAdmin));
 
 router.get("/products", ...adminOnly, requireRoles(...PRODUCT_READ_ROLES), wrapAsync(listProductsByAdmin));
 router.post("/product-images", ...adminOnly, requireRoles(...PRODUCT_WRITE_ROLES), adminProductImageUpload.array("images", 10), wrapAsync(uploadProductImagesByAdmin));
 router.post("/products", ...adminOnly, requireRoles(...PRODUCT_WRITE_ROLES), adminProductImageUpload.array("images", 10), wrapAsync(createProductByAdmin));
 router.patch("/products/:id", ...adminOnly, requireRoles(...PRODUCT_WRITE_ROLES), wrapAsync(updateProductByAdmin));
-router.delete("/products/:id", ...adminOnly, requireRoles(...PRODUCT_WRITE_ROLES), wrapAsync(deleteProductByAdmin));
+router.delete("/products/:id", ...adminOnly, requireClassIAdmin, wrapAsync(deleteProductByAdmin));
 
 router.get("/verification-requests", ...adminOnly, requireRoles(...VERIFICATION_READ_ROLES), wrapAsync(listVerificationRequests));
 router.patch("/verification-requests/:id", ...adminOnly, requireRoles(...VERIFICATION_WRITE_ROLES), wrapAsync(updateVerificationRequestByAdmin));

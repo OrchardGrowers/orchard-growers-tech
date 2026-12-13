@@ -101,10 +101,10 @@ export default function InstallAppPrompt() {
       <section className="w-full max-w-sm rounded-xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="text-base font-bold text-white">For Better Experience Download the App</p>
+            <p className="text-base font-bold text-white">Install OGMP App</p>
             <p className="mt-2 text-sm font-semibold text-slate-300">
               {canInstall
-                ? 'Install Admin Panel on this device for quick access.'
+                ? 'Install Orchard Growers Management Panel on this device for quick access.'
                 : 'On iPhone/iPad, tap Share, then Add to Home Screen.'}
             </p>
             {!isIosDevice() && !canInstall && (

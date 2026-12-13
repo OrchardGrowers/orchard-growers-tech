@@ -833,8 +833,9 @@ export const listAdminChatbotSupportInbox = async (req, res) => {
     platform: "efruitmandi",
     ticketNumber: /^EFM-CHAT-[A-F0-9]{16}$/,
   })
-    .select("ticketNumber subject status priority createdAt updatedAt messages")
-    .sort({ createdAt: -1 })
+    .select("ticketNumber subject status priority createdAt updatedAt assignedTo contactName contactEmail contactPhone humanSupportRequested messages")
+    .populate("assignedTo", "name profileImage role")
+    .sort({ updatedAt: -1 })
     .limit(limit)
     .lean();
 
@@ -847,8 +848,17 @@ export const listAdminChatbotSupportInbox = async (req, res) => {
       priority: ticket.priority,
       createdAt: ticket.createdAt,
       updatedAt: ticket.updatedAt,
+      contactName: ticket.contactName || "",
+      contactEmail: ticket.contactEmail || "",
+      contactPhone: ticket.contactPhone || "",
+      humanSupportRequested: ticket.humanSupportRequested !== false,
       lastMessage: lastPublicMessage?.message || "No message",
       lastMessageAt: lastPublicMessage?.createdAt || ticket.updatedAt,
+      assignedAgent: ticket.assignedTo ? {
+        name: ticket.assignedTo.name || "Support representative",
+        profileImage: ticket.assignedTo.profileImage || "",
+        role: ticket.assignedTo.role || "",
+      } : null,
     };
   });
 

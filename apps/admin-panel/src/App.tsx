@@ -22,11 +22,10 @@ const API_BASE = normalizeApiBase(
   rawApiBase
 );
 if (!import.meta.env.VITE_API_BASE_URL) {
-  console.warn('Missing VITE_API_BASE_URL for admin panel.');
+  console.warn('Missing VITE_API_BASE_URL for OGMP.');
 }
 const FILE_BASE = API_BASE.replace(/\/api\/?$/, '');
-const LOGO_URL = new URL('../logo.png', import.meta.url).href;
-const ORCHARD_LOGO_URL = new URL('../../orchardgrowers-frontend/public/logo.png', import.meta.url).href;
+const OGMP_LOGO_URL = new URL('../../orchardgrowers-frontend/public/logo.png', import.meta.url).href;
 const ADMIN_AUTH_SOURCE = {
   platform: 'orchardgrowers',
   sourceApp: 'admin-panel',
@@ -134,6 +133,10 @@ type Admin = {
   id: string;
   name: string;
   email: string;
+  accountType?: 'ADMIN' | 'EMPLOYEE';
+  designation?: string;
+  employeeId?: string;
+  profileImage?: string;
   role: AdminRole;
   roleLabel?: string;
   adminClass?: AdminClass;
@@ -345,7 +348,6 @@ type AdminTab =
   | 'efruitInvoices'
   | 'transactions'
   | 'supportDisputes'
-  | 'supportChat'
   | 'analytics'
   | 'efruitSettings'
   | 'staffUsers'
@@ -360,6 +362,16 @@ type AdminTab =
   | 'careerApplications'
   | 'systemSettings'
   | 'downloadApp';
+type SupportPanelAction = 'allChats' | 'liveChats' | 'ticketsRaised' | 'closedTickets' | 'disputes' | 'closedDisputes' | 'refunds';
+const supportPanelActions: { id: SupportPanelAction; label: string }[] = [
+  { id: 'allChats', label: 'All Chats' },
+  { id: 'liveChats', label: 'Live Chats' },
+  { id: 'ticketsRaised', label: 'Tickets Raised' },
+  { id: 'closedTickets', label: 'Closed Tickets' },
+  { id: 'disputes', label: 'Disputes' },
+  { id: 'closedDisputes', label: 'Closed Disputes' },
+  { id: 'refunds', label: 'Refunds' },
+];
 type OrchardModulePages = Partial<Record<AdminTab, string>>;
 type ReviewAction = 'APPROVE' | 'REJECT' | 'UNDER_REVIEW' | 'CORRECTION_REQUIRED' | 'HOLD' | 'SUSPEND' | 'TERMINATE';
 type UploadedFile = { label: string; path?: string; url?: string; fileName?: string };
@@ -657,21 +669,29 @@ type AdminErpTicket = {
   status?: string;
   priority?: string;
   createdAt?: string;
+};
+type AdminChatInboxTicket = AdminErpTicket & {
   lastMessage?: string;
   lastMessageAt?: string;
+  updatedAt?: string;
+  contactName?: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  humanSupportRequested?: boolean;
+  assignedAgent?: {
+    name?: string;
+    profileImage?: string;
+    role?: string;
+  } | null;
 };
-type AdminSupportChatMessage = {
-  author: 'USER' | 'SUPPORT';
-  message: string;
-  createdAt?: string;
-};
-type AdminSupportChatConversation = {
+type AdminChatMessage = { author: 'USER' | 'ASSISTANT' | 'SUPPORT'; message: string; createdAt?: string };
+type AdminChatConversation = {
   ticketNumber: string;
   subject?: string;
   status: string;
   priority?: string;
-  updatedAt?: string;
-  messages: AdminSupportChatMessage[];
+  humanSupportRequested?: boolean;
+  messages: AdminChatMessage[];
 };
 type AdminErpRefund = {
   _id?: string;
@@ -728,10 +748,31 @@ type AdminUser = {
 };
 type AdminClass = 'CLASS_I' | 'CLASS_II' | 'CLASS_III';
 type AdminStatus = 'PENDING' | 'ACTIVE' | 'SUSPENDED' | 'REJECTED' | 'TERMINATED';
+const adminUserCategoryTabs = [
+  { id: 'Class I Admins', label: 'Class I Admins', adminClass: 'CLASS_I', employee: false },
+  { id: 'Class II Admins', label: 'Class II Admins', adminClass: 'CLASS_II', employee: false },
+  { id: 'Class III Admins', label: 'Class III Admins', adminClass: 'CLASS_III', employee: false },
+  { id: 'Class I Employees', label: 'Class I Employees', adminClass: 'CLASS_I', employee: true },
+  { id: 'Class II Employees', label: 'Class II Employees', adminClass: 'CLASS_II', employee: true },
+  { id: 'Class III Employees', label: 'Class III Employees', adminClass: 'CLASS_III', employee: true },
+] as const;
+const employeeClassDescriptions: Record<AdminClass, string> = {
+  CLASS_I: 'Manages a particular unit or branch',
+  CLASS_II: 'Permanent staff working under Class I Employees',
+  CLASS_III: 'Temporary / daily-wage staff under Class I or II Employees',
+};
+const adminClassDescriptions: Record<AdminClass, string> = {
+  CLASS_I: 'Founder',
+  CLASS_II: 'Co-founders, investors, and Board of Directors',
+  CLASS_III: 'Senior employees and policy makers',
+};
 type AdminAccount = {
   _id?: string;
   id?: string;
   name?: string;
+  designation?: string;
+  employeeId?: string;
+  accountType?: 'ADMIN' | 'EMPLOYEE';
   email?: string;
   phone?: string;
   adminClass?: AdminClass;
@@ -743,6 +784,19 @@ type AdminAccount = {
   approvedAt?: string;
   createdBy?: { name?: string; email?: string } | string;
   auditLogs?: { action?: string; at?: string; note?: string }[];
+};
+const canCurrentAdminManageAccount = (
+  viewerClass: AdminClass | undefined,
+  viewerRole: AdminRole | undefined,
+  targetClass: AdminClass | undefined,
+  targetRole: AdminRole | undefined,
+  targetAccountType?: 'ADMIN' | 'EMPLOYEE',
+) => {
+  if (!viewerClass || !viewerRole || viewerRole === 'EMPLOYEE') return false;
+  if (targetAccountType === 'EMPLOYEE' || (!targetAccountType && targetRole === 'EMPLOYEE')) return true;
+  if (viewerClass === 'CLASS_I') return true;
+  if (viewerClass === 'CLASS_II') return targetClass === 'CLASS_III';
+  return false;
 };
 type BusinessMailAccessAssignment = {
   enabled: boolean;
@@ -945,7 +999,7 @@ const logisticsCourierPartners = [
 
 type AdminTabButton = { id: AdminTab; label: string; count?: number };
 type SidebarSubItem = { label: string; description?: string; tab?: AdminTab; action?: () => void; count?: number };
-type SidebarMenuItem = { label: string; icon: MenuIconName; tab?: AdminTab; action?: () => void; count?: number; children?: SidebarSubItem[] };
+type SidebarMenuItem = { label: string; icon: MenuIconName; tab?: AdminTab; action?: () => void; count?: number; children?: SidebarSubItem[]; openTabWhenExpanded?: boolean };
 type SidebarGroup = {
   platform: AdminPlatform;
   title: string;
@@ -1007,8 +1061,14 @@ const orchardModuleChildRoutes: Partial<Record<AdminTab, Record<string, AdminTab
   },
   adminUsers: {
     'Admin Users': 'adminUsers',
-    'Create Admin': 'adminUsers',
+    'Assign Admin/Employee': 'adminUsers',
     'Approved Admins': 'adminUsers',
+    'Class I Admins': 'adminUsers',
+    'Class II Admins': 'adminUsers',
+    'Class III Admins': 'adminUsers',
+    'Class I Employees': 'adminUsers',
+    'Class II Employees': 'adminUsers',
+    'Class III Employees': 'adminUsers',
   },
 };
 
@@ -1019,7 +1079,7 @@ const defaultOrchardModulePages: Partial<Record<AdminTab, string>> = {
   logistics: 'eFruitMandi',
   financials: 'Expenses',
   orchardSettings: 'Invoice Series',
-  adminUsers: 'Admin Users',
+  adminUsers: 'Class I Admins',
 };
 
 const adminRoutePaths: Record<AdminTab, string> = {
@@ -1053,7 +1113,6 @@ const adminRoutePaths: Record<AdminTab, string> = {
   efruitInvoices: '/efruitmandi/invoices-chalan',
   transactions: '/efruitmandi/transactions',
   supportDisputes: '/efruitmandi/support-disputes',
-  supportChat: '/efruitmandi/support-chat',
   analytics: '/efruitmandi/analytics',
   efruitSettings: '/efruitmandi/settings',
   staffUsers: '/users/staff',
@@ -1101,7 +1160,6 @@ const adminTabPlatforms: Record<AdminTab, AdminPlatform> = {
   efruitInvoices: 'efruitmandi',
   transactions: 'efruitmandi',
   supportDisputes: 'efruitmandi',
-  supportChat: 'efruitmandi',
   analytics: 'efruitmandi',
   efruitSettings: 'efruitmandi',
   staffUsers: 'userManagement',
@@ -1148,13 +1206,11 @@ const platformTabs: Record<AdminPlatform, AdminTabButton[]> = {
     { id: 'efruitInvoices', label: 'Invoices / Chalan' },
     { id: 'transactions', label: 'Transactions' },
     { id: 'supportDisputes', label: 'Support & Disputes' },
-    { id: 'supportChat', label: 'Support Chat' },
     { id: 'analytics', label: 'Analytics' },
     { id: 'efruitSettings', label: 'Settings' },
   ],
   userManagement: [
-    { id: 'staffUsers', label: 'Staff Users' },
-    { id: 'adminUsers', label: 'Admin Users' },
+    { id: 'adminUsers', label: 'Human Resources' },
     { id: 'customers', label: 'Customers' },
     { id: 'sellers', label: 'Sellers / Growers / Farmers' },
     { id: 'buyers', label: 'Buyers' },
@@ -1183,10 +1239,9 @@ const adminRoleLabels: Record<AdminRole, string> = {
   VERIFICATION_OFFICER: 'Verification Officer',
   SUPPORT_EXECUTIVE: 'Support Executive',
   VIEWER: 'Viewer',
-  EMPLOYEE: 'Admin',
+  EMPLOYEE: 'Employee',
 };
 const ADMIN_THEME_KEY = 'adminThemeMode';
-const PROFILE_DELETE_ADMIN_EMAIL = 'adminho@orchardgrowers.in';
 const adminThemeModes: { mode: AdminThemeMode; label: string }[] = [
   { mode: 'light', label: 'Light' },
   { mode: 'dark', label: 'Dark' },
@@ -1209,17 +1264,27 @@ const classIIIAdminEmails = new Set([
   'testadminclassiii@orchardgrowers.in',
   'sales.ffccbb@orchardgrowers.in',
 ]);
+const getAdminAccountType = (account?: { accountType?: string; role?: string; email?: string }): 'ADMIN' | 'EMPLOYEE' => {
+  if (account?.role === 'EMPLOYEE') return 'EMPLOYEE';
+  const storedType = String(account?.accountType || '').trim().toUpperCase();
+  if (storedType === 'ADMIN' || storedType === 'EMPLOYEE') return storedType;
+  const email = normalizeAdminEmail(account?.email || '');
+  return account?.role === 'ADMIN' || account?.role === 'SUPER_ADMIN' ||
+    classIAdminEmails.has(email) || classIIAdminEmails.has(email) || classIIIAdminEmails.has(email)
+    ? 'ADMIN'
+    : 'EMPLOYEE';
+};
 const adminRolePermissions: Record<AdminRole, AdminTab[]> = {
   SUPER_ADMIN: allAdminTabs,
   ADMIN: allAdminTabs.filter((tab) => tab !== 'systemSettings'),
-  EMPLOYEE: allAdminTabs.filter((tab) => tab !== 'systemSettings' && tab !== 'businessMail' && tab !== 'careerApplications' && tab !== 'orchardAiOgAgent' && tab !== 'supportChat'),
+  EMPLOYEE: allAdminTabs.filter((tab) => tab !== 'systemSettings' && tab !== 'businessMail' && tab !== 'careerApplications' && tab !== 'orchardAiOgAgent' && tab !== 'adminUsers'),
   UNIT_MANAGER: ['dashboard', 'master', 'inventory', 'productAdmin', 'billing', 'sales', 'logistics', 'unitsOutlets', 'expenses', 'reports', 'orchardSettings', 'notifications', 'downloadApp'],
   INVENTORY_MANAGER: ['dashboard', 'master', 'inventory', 'productAdmin', 'purchase', 'reports', 'notifications', 'downloadApp'],
   SALES_EXECUTIVE: ['dashboard', 'billing', 'sales', 'logistics', 'customers', 'reports', 'notifications', 'businessMail', 'orchardAiOgAgent', 'downloadApp'],
   PURCHASE_MANAGER: ['dashboard', 'master', 'inventory', 'purchase', 'reports', 'notifications', 'downloadApp'],
   FINANCE_MANAGER: ['dashboard', 'billing', 'expenses', 'financials', 'transactions', 'efruitInvoices', 'reports', 'analytics', 'notifications', 'downloadApp'],
   VERIFICATION_OFFICER: ['dashboard', 'efruitDashboard', 'users', 'kyc', 'ogVerified', 'produceLots', 'efruitInvoices', 'sellers', 'buyers', 'suspendedUsers', 'notifications', 'downloadApp'],
-  SUPPORT_EXECUTIVE: ['dashboard', 'users', 'customers', 'sellers', 'buyers', 'supportDisputes', 'supportChat', 'efruitInvoices', 'suspendedUsers', 'notifications', 'businessMail', 'orchardAiOgAgent', 'downloadApp'],
+  SUPPORT_EXECUTIVE: ['dashboard', 'users', 'customers', 'sellers', 'buyers', 'supportDisputes', 'efruitInvoices', 'suspendedUsers', 'notifications', 'businessMail', 'orchardAiOgAgent', 'downloadApp'],
   VIEWER: ['dashboard', 'reports', 'efruitDashboard', 'efruitInvoices', 'analytics', 'notifications', 'downloadApp'],
 };
 const adminRolePermissionSets = Object.fromEntries(
@@ -1227,20 +1292,32 @@ const adminRolePermissionSets = Object.fromEntries(
 ) as Record<AdminRole, Set<AdminTab>>;
 const normalizeAdminRole = (role?: string): AdminRole =>
   role && Object.prototype.hasOwnProperty.call(adminRoleLabels, role) ? (role as AdminRole) : 'VIEWER';
-const canAccessAdminTab = (role: AdminRole, tab: AdminTab) =>
-  tab === 'businessMail'
-    ? canUseBusinessMail(role)
-    : adminRolePermissionSets[role]?.has(tab) || false;
-const getAccessibleTabsForRole = (role: AdminRole) =>
-  allAdminTabs.filter((tab) => canAccessAdminTab(role, tab));
-const getDefaultAdminTab = (role: AdminRole) =>
-  (canAccessAdminTab(role, 'dashboard') ? 'dashboard' : getAccessibleTabsForRole(role)[0]) || 'dashboard';
+const canAccessAdminTab = (role: AdminRole, tab: AdminTab, adminClass?: AdminClass) => {
+  const isClassAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(role) && ['CLASS_I', 'CLASS_II', 'CLASS_III'].includes(adminClass || '');
+  if (isClassAdmin) return allAdminTabs.includes(tab);
+  return tab === 'adminUsers'
+    ? ['ADMIN', 'SUPER_ADMIN'].includes(role)
+    : tab === 'businessMail'
+      ? canUseBusinessMail(role)
+      : adminRolePermissionSets[role]?.has(tab) || false;
+};
+const getAccessibleTabsForRole = (role: AdminRole, adminClass?: AdminClass) =>
+  allAdminTabs.filter((tab) => canAccessAdminTab(role, tab, adminClass));
+const getDefaultAdminTab = (role: AdminRole, adminClass?: AdminClass) =>
+  (canAccessAdminTab(role, 'dashboard', adminClass) ? 'dashboard' : getAccessibleTabsForRole(role, adminClass)[0]) || 'dashboard';
 const getAdminDisplayRole = (admin: Admin) => {
   const adminEmail = normalizeAdminEmail(admin.email || '');
   if (classIAdminEmails.has(adminEmail)) return 'Class I || Admins';
   if (classIIAdminEmails.has(adminEmail)) return 'Class II || Admins';
   if (classIIIAdminEmails.has(adminEmail)) return 'Class III || Admins';
   return admin.roleLabel || adminRoleLabels[normalizeAdminRole(admin.role)] || admin.role;
+};
+const getAdminDisplayName = (admin: Admin, adminAccounts: AdminAccount[] = []) => {
+  const email = normalizeAdminEmail(admin.email || '');
+  const profileName = adminAccounts.find((account) => normalizeAdminEmail(account.email || '') === email)?.name;
+  const name = typeof profileName === 'string' ? profileName.trim() : '';
+  const sessionName = typeof admin.name === 'string' ? admin.name.trim() : '';
+  return sessionName || name || 'Logged-in operator';
 };
 
 const modulePlans: Partial<Record<AdminTab, ModulePlan>> = {
@@ -1407,7 +1484,7 @@ const modulePlans: Partial<Record<AdminTab, ModulePlan>> = {
   },
   staffUsers: {
     title: 'Staff Users',
-    text: 'Manage admin panel staff access and internal users for Orchard Growers and eFruitMandi operations.',
+    text: 'Manage OGMP staff access and internal users for Orchard Growers and eFruitMandi operations.',
     pages: ['Super Admin', 'Admin', 'Unit Manager', 'Inventory Manager', 'Sales Executive', 'Purchase Manager', 'Finance Manager', 'Verification Officer', 'Support Executive', 'Viewer'],
   },
   customers: {
@@ -1424,7 +1501,7 @@ const modulePlans: Partial<Record<AdminTab, ModulePlan>> = {
   },
   rolesPermissions: {
     title: 'Roles & Permissions',
-    text: 'View staff access levels and module permissions for admin panel operations.',
+    text: 'View staff access levels and module permissions for OGMP operations.',
   },
   suspendedUsers: {
     title: 'Suspended Users',
@@ -1464,6 +1541,8 @@ function App() {
   });
   const [authMode, setAuthMode] = useState<AdminAuthMode>('login');
   const [name, setName] = useState('');
+  const [designation, setDesignation] = useState('');
+  const [employeeId, setEmployeeId] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -1472,6 +1551,14 @@ function App() {
   const [otpVerifiedEmail, setOtpVerifiedEmail] = useState('');
   const [resetToken, setResetToken] = useState('');
   const [message, setMessage] = useState('');
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [profileEditorOpen, setProfileEditorOpen] = useState(false);
+  const [profileDraftName, setProfileDraftName] = useState('');
+  const [profileDraftDesignation, setProfileDraftDesignation] = useState('');
+  const [profileImageFile, setProfileImageFile] = useState<File | null>(null);
+  const [profileImagePreview, setProfileImagePreview] = useState('');
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileMessage, setProfileMessage] = useState('');
   const [kycRequests, setKycRequests] = useState<KycUser[]>([]);
   const [verificationRequests, setVerificationRequests] = useState<VerificationRequest[]>([]);
   const [orders, setOrders] = useState<AdminOrder[]>([]);
@@ -1481,6 +1568,7 @@ function App() {
   const [quotes, setQuotes] = useState<AdminQuote[]>([]);
   const [mandiCommodities, setMandiCommodities] = useState<MandiCommodity[]>([]);
   const [erpData, setErpData] = useState<AdminErpData>(emptyAdminErpData);
+  const [supportPanelAction, setSupportPanelAction] = useState<SupportPanelAction>('allChats');
   const [loading, setLoading] = useState(false);
   const [viewingFile, setViewingFile] = useState<UploadedFile | null>(null);
   const [adminSearch, setAdminSearch] = useState('');
@@ -1497,7 +1585,8 @@ function App() {
   const [fullscreenTarget, setFullscreenTarget] = useState<'announcement' | 'action' | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [orchardModulePages, setOrchardModulePages] = useState<OrchardModulePages>(defaultOrchardModulePages);
-  const [expandedSidebarKey, setExpandedSidebarKey] = useState<string | null>(null);
+  const [expandedSidebarGroupKey, setExpandedSidebarGroupKey] = useState<AdminPlatform | null | undefined>(undefined);
+  const [expandedSidebarKey, setExpandedSidebarKey] = useState<string | null | undefined>(undefined);
   const [lastPlatformTabs, setLastPlatformTabs] = useState<Partial<Record<AdminPlatform, AdminTab>>>({});
   const [themeMode, setThemeMode] = useState<AdminThemeMode>(readAdminThemeMode);
   const [systemPrefersDark, setSystemPrefersDark] = useState(() =>
@@ -1505,12 +1594,35 @@ function App() {
   );
   const announcementBarRef = useRef<HTMLElement | null>(null);
   const actionPanelRef = useRef<HTMLDivElement | null>(null);
+  const profileMenuRef = useRef<HTMLDivElement | null>(null);
+  const profileImageInputRef = useRef<HTMLInputElement | null>(null);
   const routeTab = getTabFromPath(location.pathname);
   const adminRole = normalizeAdminRole(admin?.role);
-  const defaultAllowedTab = getDefaultAdminTab(adminRole);
-  const activeTab = canAccessAdminTab(adminRole, routeTab) ? routeTab : defaultAllowedTab;
+  const currentAdminEmail = normalizeAdminEmail(admin?.email || '');
+  const currentAdminAccountType = getAdminAccountType(admin);
+  const currentAdminClass = admin?.adminClass || (classIAdminEmails.has(currentAdminEmail)
+    ? 'CLASS_I'
+    : classIIAdminEmails.has(currentAdminEmail)
+      ? 'CLASS_II'
+      : classIIIAdminEmails.has(currentAdminEmail)
+        ? 'CLASS_III'
+        : ['ADMIN', 'SUPER_ADMIN'].includes(adminRole) ? 'CLASS_I' : undefined);
+  const isClassIAdmin = currentAdminAccountType === 'ADMIN' && currentAdminClass === 'CLASS_I';
+  const adminPermissionRole: AdminRole = currentAdminAccountType === 'ADMIN' && currentAdminClass
+    ? 'ADMIN'
+    : adminRole;
+  const defaultAllowedTab = getDefaultAdminTab(adminPermissionRole, currentAdminClass);
+  const activeTab = canAccessAdminTab(adminPermissionRole, routeTab, currentAdminClass) ? routeTab : defaultAllowedTab;
   const activePlatform = adminTabPlatforms[activeTab];
   const effectiveTheme = themeMode === 'system' ? (systemPrefersDark ? 'dark' : 'light') : themeMode;
+  const previousSidebarPlatformRef = useRef(activePlatform);
+
+  useEffect(() => {
+    if (previousSidebarPlatformRef.current === activePlatform) return;
+    previousSidebarPlatformRef.current = activePlatform;
+    setExpandedSidebarGroupKey(activePlatform);
+    setExpandedSidebarKey(undefined);
+  }, [activePlatform]);
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -1519,6 +1631,19 @@ function App() {
     media.addEventListener('change', syncSystemTheme);
     return () => media.removeEventListener('change', syncSystemTheme);
   }, []);
+
+  useEffect(() => {
+    if (!profileMenuOpen) return undefined;
+    const closeMenu = (event: PointerEvent) => {
+      if (!profileMenuRef.current?.contains(event.target as Node)) setProfileMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', closeMenu);
+    return () => document.removeEventListener('pointerdown', closeMenu);
+  }, [profileMenuOpen]);
+
+  useEffect(() => () => {
+    if (profileImagePreview.startsWith('blob:')) URL.revokeObjectURL(profileImagePreview);
+  }, [profileImagePreview]);
 
   useEffect(() => {
     setAdminStorageItem(ADMIN_THEME_KEY, themeMode);
@@ -1603,7 +1728,7 @@ function App() {
     if (!otpEmail) return;
 
     if (!API_BASE) {
-      setMessage('Admin API URL is not configured. Set VITE_API_BASE_URL for the admin panel deployment.');
+      setMessage('OGMP API URL is not configured. Set VITE_API_BASE_URL for this deployment.');
       return;
     }
 
@@ -1640,7 +1765,7 @@ function App() {
     }
 
     if (!API_BASE) {
-      setMessage('Admin API URL is not configured. Set VITE_API_BASE_URL for the admin panel deployment.');
+      setMessage('OGMP API URL is not configured. Set VITE_API_BASE_URL for this deployment.');
       return;
     }
 
@@ -1688,7 +1813,7 @@ function App() {
     }
 
     if (!API_BASE) {
-      setMessage('Admin API URL is not configured. Set VITE_API_BASE_URL for the admin panel deployment.');
+      setMessage('OGMP API URL is not configured. Set VITE_API_BASE_URL for this deployment.');
       return;
     }
 
@@ -1733,6 +1858,22 @@ function App() {
     event.preventDefault();
     setMessage('');
 
+    const cleanName = name.trim();
+    const cleanDesignation = designation.trim();
+    const cleanEmployeeId = employeeId.trim().toUpperCase();
+    if (cleanName.length < 2 || cleanName.length > 100) {
+      setMessage('Enter a name between 2 and 100 characters.');
+      return;
+    }
+    if (cleanDesignation.length < 2 || cleanDesignation.length > 100) {
+      setMessage('Enter a designation between 2 and 100 characters.');
+      return;
+    }
+    if (!/^[A-Z0-9][A-Z0-9./_-]{2,63}$/.test(cleanEmployeeId)) {
+      setMessage('Enter a valid Employee ID.');
+      return;
+    }
+
     const signupEmail = validateAuthEmail();
     if (!signupEmail || !validateNewPassword()) return;
     if (otpVerifiedEmail !== signupEmail) {
@@ -1741,7 +1882,7 @@ function App() {
     }
 
     if (!API_BASE) {
-      setMessage('Admin API URL is not configured. Set VITE_API_BASE_URL for the admin panel deployment.');
+      setMessage('OGMP API URL is not configured. Set VITE_API_BASE_URL for this deployment.');
       return;
     }
 
@@ -1749,7 +1890,7 @@ function App() {
       const res = await fetch(`${API_BASE}/admin/signup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(withAdminAuthSource({ name, email: signupEmail, password, confirmPassword })),
+        body: JSON.stringify(withAdminAuthSource({ name: cleanName, designation: cleanDesignation, employeeId: cleanEmployeeId, email: signupEmail, password, confirmPassword })),
       });
       const data = await readResponseJson(res);
 
@@ -1763,10 +1904,16 @@ function App() {
         return;
       }
 
+      const signedUpAdmin = {
+        ...data.admin,
+        name: cleanName || data.admin.name,
+        designation: cleanDesignation || data.admin.designation,
+        employeeId: cleanEmployeeId || data.admin.employeeId,
+      };
       setAdminStorageItem('adminToken', data.token);
-      setAdminStorageItem('adminUser', JSON.stringify(data.admin));
+      setAdminStorageItem('adminUser', JSON.stringify(signedUpAdmin));
       setToken(data.token);
-      setAdmin(data.admin);
+      setAdmin(signedUpAdmin);
       setOtp('');
       setOtpVerifiedEmail('');
       setPassword('');
@@ -1788,7 +1935,7 @@ function App() {
     if (!resetEmail) return;
 
     if (!API_BASE) {
-      setMessage('Admin API URL is not configured. Set VITE_API_BASE_URL for the admin panel deployment.');
+      setMessage('OGMP API URL is not configured. Set VITE_API_BASE_URL for this deployment.');
       return;
     }
 
@@ -1833,7 +1980,7 @@ function App() {
     if (!validateNewPassword()) return;
 
     if (!API_BASE) {
-      setMessage('Admin API URL is not configured. Set VITE_API_BASE_URL for the admin panel deployment.');
+      setMessage('OGMP API URL is not configured. Set VITE_API_BASE_URL for this deployment.');
       return;
     }
 
@@ -1876,10 +2023,95 @@ function App() {
     if (nextMessage) setMessage(nextMessage);
   };
 
+  const openProfileEditor = () => {
+    if (!admin) return;
+    setProfileDraftName(admin.name || '');
+    setProfileDraftDesignation(admin.designation || '');
+    setProfileImageFile(null);
+    setProfileImagePreview(admin.profileImage || '');
+    setProfileMessage('');
+    setProfileEditorOpen(true);
+    setProfileMenuOpen(false);
+  };
+
+  const closeProfileEditor = () => {
+    setProfileEditorOpen(false);
+    setProfileImageFile(null);
+    setProfileImagePreview(admin?.profileImage || '');
+    setProfileMessage('');
+  };
+
+  const handleProfileImageChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] || null;
+    if (!file) return;
+    if (!['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(file.type)) {
+      setProfileMessage('Choose a JPG, PNG, or WebP image.');
+      setProfileImageFile(null);
+      setProfileImagePreview(admin?.profileImage || '');
+      event.target.value = '';
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setProfileMessage('Profile image must be 5 MB or smaller.');
+      setProfileImageFile(null);
+      setProfileImagePreview(admin?.profileImage || '');
+      event.target.value = '';
+      return;
+    }
+    setProfileMessage('');
+    setProfileImageFile(file);
+    setProfileImagePreview(URL.createObjectURL(file));
+  };
+
+  const saveOwnAdminProfile = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!admin) return;
+    const nextName = profileDraftName.trim();
+    const nextDesignation = profileDraftDesignation.trim();
+    if (nextName.length < 2 || nextName.length > 100 || nextDesignation.length < 2 || nextDesignation.length > 100) {
+      setProfileMessage('Name and designation must each be between 2 and 100 characters.');
+      return;
+    }
+    if (!API_BASE) {
+      setProfileMessage('Admin API URL is not configured.');
+      return;
+    }
+
+    const payload = new FormData();
+    payload.append('name', nextName);
+    payload.append('designation', nextDesignation);
+    if (profileImageFile) payload.append('profileImage', profileImageFile);
+    setProfileSaving(true);
+    setProfileMessage('');
+    try {
+      const res = await fetch(`${API_BASE}/admin/profile`, {
+        method: 'PATCH',
+        headers: uploadAuthHeaders,
+        body: payload,
+      });
+      const data = await readResponseJson(res);
+      if (!res.ok || !data.admin) {
+        setProfileMessage(data.msg || 'Could not update profile.');
+        return;
+      }
+      const updatedAdmin = { ...admin, ...data.admin } as Admin;
+      setAdminStorageItem('adminUser', JSON.stringify(updatedAdmin));
+      setAdmin(updatedAdmin);
+      setProfileImagePreview(updatedAdmin.profileImage || '');
+      setProfileEditorOpen(false);
+      setProfileImageFile(null);
+      setMessage('Profile updated.');
+    } catch (err) {
+      setProfileMessage(getNetworkErrorMessage(err));
+    } finally {
+      setProfileSaving(false);
+    }
+  };
+
   const loadRequests = async () => {
     if (!token) return;
     if (!API_BASE) {
-      setMessage('Admin API URL is not configured. Set VITE_API_BASE_URL for the admin panel deployment.');
+      setMessage('OGMP API URL is not configured. Set VITE_API_BASE_URL for this deployment.');
       return;
     }
 
@@ -1892,7 +2124,7 @@ function App() {
         fetch(`${API_BASE}/admin/orders`, { headers: authHeaders }),
         fetch(`${API_BASE}/admin/users`, { headers: authHeaders }),
         fetch(`${API_BASE}/admin/products`, { headers: authHeaders }),
-        fetch(`${API_BASE}/admin/admins`, { headers: authHeaders }),
+        fetch(`${API_BASE}/admin/admins`, { headers: authHeaders, cache: 'no-store' }),
         fetch(`${API_BASE}/admin/quotes`, { headers: authHeaders }),
         fetch(`${API_BASE}/admin/mandi-commodities`, { headers: authHeaders }),
       ]);
@@ -2091,6 +2323,15 @@ function App() {
   }, []);
 
   const logout = () => {
+    if (token && API_BASE && ['SUPER_ADMIN', 'ADMIN', 'SUPPORT_EXECUTIVE'].includes(String(admin?.role || '').toUpperCase())) {
+      void fetch(`${API_BASE}/admin/erp/support/presence`, {
+        method: 'PATCH',
+        keepalive: true,
+        credentials: 'omit',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ isLive: false }),
+      }).catch(() => {});
+    }
     clearAdminSession();
   };
 
@@ -2284,6 +2525,7 @@ function App() {
   };
 
   const deleteOrchardProduct = async (product: AdminProduct) => {
+    if (!isClassIAdmin) return;
     const productName = product.title || product.fruitName || 'this product';
     if (!confirmTwice(`delete ${productName}`)) return;
 
@@ -2389,8 +2631,8 @@ function App() {
     loadRequests();
   };
 
-  const createManagedAdmin = async (payload: { name: string; email: string; phone: string; adminClass: string; role: string; status: string }) => {
-    if (!confirmTwice(`create admin ${payload.email}`)) return;
+  const createManagedAdmin = async (payload: { name: string; designation: string; employeeId: string; email: string; phone: string; accountType: 'ADMIN' | 'EMPLOYEE'; adminClass: string; role: string; status: string }) => {
+    if (!confirmTwice(`create ${payload.accountType === 'EMPLOYEE' ? 'employee' : 'admin'} account ${payload.email}`)) return;
     const res = await fetch(`${API_BASE}/admin/admins`, {
       method: 'POST',
       headers: authHeaders,
@@ -2401,17 +2643,19 @@ function App() {
       setMessage(data.msg || 'Admin creation failed');
       return;
     }
-    setMessage('Admin user created. They must verify OTP and set password on first login.');
+    setMessage(`${payload.accountType === 'EMPLOYEE' ? 'Employee' : 'Admin'} account created. They must verify OTP and set password on first login.`);
     loadRequests();
   };
 
-  const runAdminUserAction = async (target: AdminAccount, action: 'approve' | 'reject' | 'suspend' | 'activate' | 'reset-password') => {
+  const runAdminUserAction = async (target: AdminAccount, action: 'approve' | 'reject' | 'suspend' | 'activate' | 'terminate' | 'reset-password') => {
     const id = target._id || target.id;
     if (!id) return;
     if (!confirmTwice(`${action.replace('-', ' ')} ${target.email || target.name || 'this admin'}`)) return;
-    const res = await fetch(`${API_BASE}/admin/admins/${id}/${action}`, {
+    const actionPath = action === 'terminate' ? 'status' : action;
+    const res = await fetch(`${API_BASE}/admin/admins/${id}/${actionPath}`, {
       method: 'PATCH',
       headers: authHeaders,
+      ...(action === 'terminate' ? { body: JSON.stringify({ status: 'TERMINATED' }) } : {}),
     });
     const data = await readResponseJson(res);
     if (!res.ok) {
@@ -2422,10 +2666,44 @@ function App() {
     loadRequests();
   };
 
+  const deleteManagedAdmin = async (target: AdminAccount) => {
+    if (!isClassIAdmin) return;
+    const id = String(target._id || target.id || '');
+    if (!id) {
+      setMessage('Could not identify this admin account for deletion.');
+      return;
+    }
+    const targetLabel = [target.name, target.email].filter(Boolean).join(' · ') || id;
+    if (!window.confirm(`Permanently delete approved profile ${targetLabel}? This cannot be undone.`)) return;
+
+    try {
+      const res = await fetch(`${API_BASE}/admin/admins/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: authHeaders,
+      });
+      const data = await readResponseJson(res);
+      if (!res.ok) {
+        setMessage(data.msg || 'Profile deletion failed');
+        return;
+      }
+
+      setAdminUsers((current) => current.filter((item) => String(item._id || item.id || '') !== id));
+      void loadRequests();
+      setMessage(data.message || 'Approved profile deleted.');
+    } catch (err) {
+      setMessage(getNetworkErrorMessage(err));
+    }
+  };
+
   const changeManagedAdminClass = async (target: AdminAccount) => {
     const id = target._id || target.id;
     if (!id) return;
-    const adminClass = window.prompt('Admin class: CLASS_II or CLASS_III', target.adminClass || 'CLASS_III');
+    const classChoices = getAdminAccountType(target) === 'EMPLOYEE'
+      ? ['CLASS_I', 'CLASS_II', 'CLASS_III']
+      : currentAdminClass === 'CLASS_I'
+        ? ['CLASS_I', 'CLASS_II', 'CLASS_III']
+        : ['CLASS_III'];
+    const adminClass = window.prompt(`Class / category (${classChoices.join(', ')})`, target.adminClass || classChoices[0] || 'CLASS_III');
     if (!adminClass) return;
     const res = await fetch(`${API_BASE}/admin/admins/${id}/class`, {
       method: 'PATCH',
@@ -2456,7 +2734,7 @@ function App() {
   };
 
   const deleteUserProfile = async (user: AdminUser) => {
-    if (normalizeAdminEmail(admin?.email || '') !== PROFILE_DELETE_ADMIN_EMAIL) return;
+    if (!isClassIAdmin) return;
     const profileName = user.profileName || user.businessName || user.orchardName || user.name || user.email || 'this profile';
     if (!confirmTwice(`permanently delete ${profileName}`)) return;
 
@@ -2542,7 +2820,7 @@ function App() {
 
   if (!token || !admin) {
     const authFormTitle: Record<AdminAuthMode, string> = {
-      login: 'Admin Panels',
+      login: 'OGMP',
       signup: 'Authority Signup',
       forgot: 'Forgot Password',
       reset: 'Reset Password',
@@ -2574,20 +2852,46 @@ function App() {
           className={`admin-auth-form mx-auto w-full min-w-0 max-w-md rounded-2xl border border-slate-800 bg-slate-900 shadow-xl ${authMode === 'signup' ? 'p-4' : 'p-4 sm:p-6'}`}
         >
           <p className={`${authMode === 'signup' ? 'text-xs' : 'text-[11px] sm:text-sm'} text-center font-bold tracking-[0.2em] text-emerald-400 sm:tracking-[0.25em]`}>
-            Welcome To Orchard Growers Private Limited
+            Orchard Growers Management Panel
           </p>
           <h1 className={`${authMode === 'signup' ? 'mt-2 text-xl' : 'mt-3 text-2xl'} text-center font-bold text-white`}>{authFormTitle[authMode]}</h1>
           {message && <p className={`${authMode === 'signup' ? 'mt-2 px-3 py-1.5 text-xs' : 'mt-4 px-3 py-2 text-sm'} rounded bg-red-950`}>{message}</p>}
           {authMode === 'signup' && (
-            <label className="mt-2 block text-sm font-semibold">
-              Name
-              <input
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                autoComplete="name"
-                className="mt-1.5 h-11 w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-3 text-base outline-none focus:border-emerald-400"
-              />
-            </label>
+            <>
+              <label className="mt-2 block text-sm font-semibold">
+                Name
+                <input
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  autoComplete="name"
+                  maxLength={100}
+                  required
+                  className="mt-1.5 h-11 w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-3 text-base outline-none focus:border-emerald-400"
+                />
+              </label>
+              <label className="mt-2 block text-sm font-semibold">
+                Designation
+                <input
+                  value={designation}
+                  onChange={(event) => setDesignation(event.target.value)}
+                  autoComplete="organization-title"
+                  maxLength={100}
+                  required
+                  className="mt-1.5 h-11 w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-3 text-base outline-none focus:border-emerald-400"
+                />
+              </label>
+              <label className="mt-2 block text-sm font-semibold">
+                Employee ID
+                <input
+                  value={employeeId}
+                  onChange={(event) => setEmployeeId(event.target.value.toUpperCase())}
+                  autoComplete="off"
+                  maxLength={64}
+                  required
+                  className="mt-1.5 h-11 w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-3 text-base uppercase outline-none focus:border-emerald-400"
+                />
+              </label>
+            </>
           )}
           <label className={`${authMode === 'signup' ? 'mt-2' : 'mt-5'} block text-sm font-semibold`}>
             Email
@@ -2724,7 +3028,7 @@ function App() {
     notifications: notificationCount,
   };
   const tabs = platformTabs[activePlatform]
-    .filter((tab) => canAccessAdminTab(adminRole, tab.id))
+    .filter((tab) => canAccessAdminTab(adminPermissionRole, tab.id, currentAdminClass))
     .map((tab) => ({
       ...tab,
       count: countByTab[tab.id],
@@ -2737,17 +3041,41 @@ function App() {
       count: countByTab[activeTab],
     },
   ];
+  const adminUserActionButtons = adminUserCategoryTabs.map((category) => ({
+    id: category.id,
+    label: category.label,
+    count: adminUsers.filter((item) =>
+      item.adminClass === category.adminClass && (getAdminAccountType(item) === 'EMPLOYEE') === category.employee
+    ).length,
+  }));
   const activeTitle = getAdminTabTitle(activeTab, activePlatform);
   const searchedProducts = filterProducts(products, adminSearch);
   const searchedUsers = filterUsers(users, adminSearch);
   const searchedMandiCommodities = filterMandiCommodities(mandiCommodities, adminSearch);
-  const sidebarGroups = getSidebarGroups(countByTab, logout, adminRole);
+  const sidebarGroups = getSidebarGroups(countByTab, logout, adminPermissionRole, currentAdminClass);
+  const activeSidebarGroup = sidebarGroups.find((group) => group.platform === activePlatform);
+  const activeSidebarItem = activeSidebarGroup?.items.find((item) =>
+    item.children?.some((child) => isSidebarChildActive(item, child, activeTab, orchardModulePages))
+  );
+  const defaultExpandedSidebarKey = activeSidebarGroup && activeSidebarItem
+    ? getSidebarItemKey(activeSidebarGroup, activeSidebarItem)
+    : null;
+  const visibleExpandedSidebarGroupKey = expandedSidebarGroupKey === undefined ? activePlatform : expandedSidebarGroupKey;
+  const visibleExpandedSidebarKey = expandedSidebarKey === undefined ? defaultExpandedSidebarKey : expandedSidebarKey;
+  const toggleSidebarGroup = (platform: AdminPlatform) => {
+    const currentlyExpanded = visibleExpandedSidebarGroupKey;
+    setExpandedSidebarGroupKey(currentlyExpanded === platform ? null : platform);
+    if (currentlyExpanded !== platform) setExpandedSidebarKey(undefined);
+  };
+  const toggleSidebarItem = (key: string) => {
+    setExpandedSidebarKey(visibleExpandedSidebarKey === key ? null : key);
+  };
   const getOrchardModulePage = (moduleTab: AdminTab) =>
     orchardModulePages[moduleTab] || defaultOrchardModulePages[moduleTab] || '';
   const getLastTabForPlatform = (platform: AdminPlatform) => {
     const lastTab = lastPlatformTabs[platform];
-    if (lastTab && canAccessAdminTab(adminRole, lastTab)) return lastTab;
-    return getDefaultTabForPlatform(platform, adminRole);
+    if (lastTab && canAccessAdminTab(adminPermissionRole, lastTab, currentAdminClass)) return lastTab;
+    return getDefaultTabForPlatform(platform, adminPermissionRole, currentAdminClass);
   };
   const openTab = (
     tab: AdminTab,
@@ -2762,12 +3090,14 @@ function App() {
       }));
     }
 
-    if (!canAccessAdminTab(adminRole, nextTab)) {
+    if (!canAccessAdminTab(adminPermissionRole, nextTab, currentAdminClass)) {
       setMessage('Access denied for your role.');
       navigate(adminRoutePaths[defaultAllowedTab], { replace: true });
       return;
     }
 
+    setExpandedSidebarGroupKey(adminTabPlatforms[nextTab]);
+    setExpandedSidebarKey(undefined);
     navigate(adminRoutePaths[nextTab]);
   };
   const renderPanel = (tab: AdminTab) => {
@@ -2811,6 +3141,7 @@ function App() {
           products={searchedProducts}
           onUpdateStock={updateProductStock}
           onDeleteProduct={deleteOrchardProduct}
+          canDeleteProducts={isClassIAdmin}
           onOpenTab={openTab}
           activePage={getOrchardModulePage('inventory')}
         />
@@ -2834,7 +3165,7 @@ function App() {
             modeLabel={productModeLabel}
             platform="orchardgrowers"
           />
-          <OrchardProductsTable products={searchedProducts} onEdit={editOrchardProduct} onDelete={deleteOrchardProduct} onViewFile={setViewingFile} />
+          <OrchardProductsTable products={searchedProducts} onEdit={editOrchardProduct} onDelete={deleteOrchardProduct} onViewFile={setViewingFile} canDeleteProducts={isClassIAdmin} />
         </section>
       );
     }
@@ -2899,7 +3230,7 @@ function App() {
             users={searchedUsers}
             onEdit={editUserInfo}
             onStatus={setUserStatus}
-            onDelete={normalizeAdminEmail(admin?.email || '') === PROFILE_DELETE_ADMIN_EMAIL ? deleteUserProfile : undefined}
+            onDelete={isClassIAdmin ? deleteUserProfile : undefined}
           />
         </section>
       );
@@ -2913,9 +3244,11 @@ function App() {
           activePage={activeAdminUsersPage}
           admins={adminUsers.filter((item) => {
             const search = adminSearch.trim().toLowerCase();
+            const category = adminUserCategoryTabs.find((entry) => entry.id === activeAdminUsersPage);
+            if (category && (item.adminClass !== category.adminClass || (getAdminAccountType(item) === 'EMPLOYEE') !== category.employee)) return false;
             if (activeAdminUsersPage === 'Approved Admins' && item.status !== 'ACTIVE') return false;
             if (!search) return true;
-            return [item.name, item.email, item.phone, item.adminClass, item.role, item.status].some((value) =>
+            return [item.name, item.designation, item.employeeId, item.email, item.phone, item.adminClass, item.role, item.status].some((value) =>
               String(value || '').toLowerCase().includes(search)
             );
           })}
@@ -2923,6 +3256,10 @@ function App() {
           onAction={runAdminUserAction}
           onChangeClass={changeManagedAdminClass}
           onView={viewManagedAdminDetails}
+          onDelete={deleteManagedAdmin}
+          viewerClass={currentAdminClass}
+          viewerRole={adminPermissionRole}
+          viewerId={admin?.id}
         />
       );
     }
@@ -3001,14 +3338,13 @@ function App() {
     }
     if (tab === 'supportDisputes') {
       return (
-        <section className="space-y-4">
-          <ModulePlanPanel plan={modulePlans.supportDisputes} />
-          <EfruitSupportDisputesPanel tickets={erpData.tickets} refunds={erpData.refunds} token={token || ''} showChat={false} />
-        </section>
+        <EfruitSupportDisputesPanel
+          tickets={erpData.tickets}
+          refunds={erpData.refunds}
+          token={token || ''}
+          view={supportPanelAction}
+        />
       );
-    }
-    if (tab === 'supportChat') {
-      return <EfruitSupportDisputesPanel tickets={[]} refunds={[]} token={token || ''} showRecords={false} />;
     }
     if (tab === 'analytics') {
       return (
@@ -3033,7 +3369,7 @@ function App() {
             users={searchedUsers.filter((user) => user.role === 'grower')}
             onEdit={editUserInfo}
             onStatus={setUserStatus}
-            onDelete={normalizeAdminEmail(admin?.email || '') === PROFILE_DELETE_ADMIN_EMAIL ? deleteUserProfile : undefined}
+            onDelete={isClassIAdmin ? deleteUserProfile : undefined}
           />
         </section>
       );
@@ -3049,7 +3385,7 @@ function App() {
             users={searchedUsers.filter((user) => user.role === 'buyer')}
             onEdit={editUserInfo}
             onStatus={setUserStatus}
-            onDelete={normalizeAdminEmail(admin?.email || '') === PROFILE_DELETE_ADMIN_EMAIL ? deleteUserProfile : undefined}
+            onDelete={isClassIAdmin ? deleteUserProfile : undefined}
           />
         </section>
       );
@@ -3073,7 +3409,7 @@ function App() {
             users={searchedUsers.filter((user) => ['HOLD', 'SUSPENDED', 'TERMINATED'].includes(user.accountStatus || ''))}
             onEdit={editUserInfo}
             onStatus={setUserStatus}
-            onDelete={normalizeAdminEmail(admin?.email || '') === PROFILE_DELETE_ADMIN_EMAIL ? deleteUserProfile : undefined}
+            onDelete={isClassIAdmin ? deleteUserProfile : undefined}
           />
         </section>
       );
@@ -3126,6 +3462,7 @@ function App() {
           apiBase={API_BASE}
           authHeaders={authHeaders}
           admins={adminUsers}
+          canDelete={isClassIAdmin}
         />
       );
     }
@@ -3166,11 +3503,11 @@ function App() {
           isFullscreen={fullscreenTarget === 'announcement'}
           onFullscreen={toggleAnnouncementFullscreen}
         />
-        <section className="admin-top-nav mt-2 grid gap-2 lg:grid-cols-[138px_220px_minmax(0,1fr)]">
-          <div className="flex h-11 items-center justify-center gap-1 overflow-hidden rounded-xl bg-transparent px-1">
-            <img src={ORCHARD_LOGO_URL} alt="Orchard Growers" className="h-8 max-w-[62px] object-contain" />
-            <span className="h-7 w-px bg-slate-700" />
-            <img src={LOGO_URL} alt="eFruitMandi" className="h-8 max-w-[62px] object-contain" />
+        <section className="admin-top-nav mt-2 grid gap-2 lg:grid-cols-[220px_220px_minmax(0,1fr)]">
+          <div title="Orchard Growers Management Panel" aria-label="OGMP — Orchard Growers Management Panel" className="flex h-11 items-center justify-center gap-2 overflow-hidden rounded-xl bg-transparent px-1">
+            <img src={OGMP_LOGO_URL} alt="Orchard Growers" className="h-8 w-10 shrink-0 object-contain" />
+            <span className="rounded-lg border border-emerald-700 bg-emerald-950/60 px-2 py-1 text-sm font-black tracking-wider text-emerald-300">OGMP</span>
+            <span className="text-left text-[10px] font-bold leading-tight text-slate-300">Orchard Growers<br />Management Panel</span>
           </div>
           <label className="flex h-11 items-center rounded-full border border-slate-700 bg-slate-900/95 px-4 shadow-sm shadow-black/20">
             <span className="sr-only">Search admin records</span>
@@ -3182,8 +3519,13 @@ function App() {
             />
           </label>
           <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-700 bg-slate-900/95 px-3 py-1.5 text-sm font-semibold shadow-sm shadow-black/20">
-            <span className="text-emerald-300">{activeTitle}</span>
-            <span className="truncate text-slate-300">{admin.name} | {getAdminDisplayRole(admin)}</span>
+              <span className="text-emerald-300" title="OGMP — Orchard Growers Management Panel">{activeTitle}</span>
+            <span
+              className="truncate text-slate-300"
+              title={`${getAdminDisplayName(admin, adminUsers)} | ${getAdminDisplayRole(admin)}`}
+            >
+              {getAdminDisplayName(admin, adminUsers)} | {getAdminDisplayRole(admin)}
+            </span>
             <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
               <ThemeModeControl mode={themeMode} onChange={setThemeMode} />
               <button
@@ -3199,18 +3541,44 @@ function App() {
               >
                 Download App
               </button>
-              <button
-                onClick={logout}
-                className="admin-logout-button h-8 rounded-lg bg-white px-3 text-sm font-semibold text-slate-950 transition hover:bg-red-100"
-              >
-                Logout
-              </button>
+              <div ref={profileMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setProfileMenuOpen((open) => !open)}
+                  aria-expanded={profileMenuOpen}
+                  aria-haspopup="menu"
+                  aria-label="Open operator profile menu"
+                  className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full border border-emerald-400/70 bg-slate-800 text-xs font-extrabold text-emerald-200 ring-2 ring-slate-950 transition hover:ring-emerald-500"
+                >
+                  {admin.profileImage
+                    ? <img src={admin.profileImage} alt="" className="h-full w-full object-cover" />
+                    : (admin.name || admin.email).split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase()}
+                </button>
+                {profileMenuOpen && (
+                  <div role="menu" className="absolute right-0 top-11 z-40 w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-700 bg-slate-900 p-3 text-left shadow-2xl shadow-black/50">
+                    <div className="flex min-w-0 items-center gap-3 border-b border-slate-700 pb-3">
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-slate-800 text-sm font-extrabold text-emerald-200">
+                        {admin.profileImage
+                          ? <img src={admin.profileImage} alt={`${admin.name} profile`} className="h-full w-full object-cover" />
+                          : (admin.name || admin.email).split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-extrabold text-white">{admin.name || 'Admin'}</p>
+                        <p className="mt-0.5 truncate text-xs font-semibold text-emerald-300">{admin.designation || 'Designation not set'}</p>
+                        <p className="mt-0.5 truncate text-[11px] text-slate-400">{admin.email}</p>
+                      </div>
+                    </div>
+                    <button type="button" role="menuitem" onClick={openProfileEditor} className="mt-2 min-h-10 w-full rounded-lg px-3 text-left text-sm font-bold text-slate-200 hover:bg-slate-800 hover:text-emerald-300">Edit Profile</button>
+                    <button type="button" role="menuitem" onClick={logout} className="mt-1 min-h-10 w-full rounded-lg px-3 text-left text-sm font-bold text-red-300 hover:bg-red-950/60">Logout</button>
+                  </div>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen((open) => !open)}
                 aria-expanded={mobileMenuOpen}
                 aria-controls="mobile-admin-menu"
-                aria-label={mobileMenuOpen ? 'Close admin menu' : 'Open admin menu'}
+                aria-label={mobileMenuOpen ? 'Close OGMP menu' : 'Open OGMP menu'}
                 className="admin-mobile-menu-button hidden h-8 w-8 items-center justify-center rounded-lg bg-white text-slate-950 transition hover:bg-emerald-100"
               >
                 <MenuIcon name="menu" />
@@ -3224,8 +3592,10 @@ function App() {
             activePlatform={activePlatform}
             activeTab={activeTab}
             activePages={orchardModulePages}
-            expandedItemKey={expandedSidebarKey}
-            onToggleItem={(key) => setExpandedSidebarKey((current) => (current === key ? null : key))}
+            expandedGroupKey={visibleExpandedSidebarGroupKey}
+            expandedItemKey={visibleExpandedSidebarKey}
+            onToggleGroup={toggleSidebarGroup}
+            onToggleItem={toggleSidebarItem}
             onOpenTab={(tab, childLabel, parentTab) => openTab(tab, { childLabel, parentTab })}
             onOpenPlatform={(platform) => openTab(getLastTabForPlatform(platform))}
             onRefresh={loadRequests}
@@ -3245,8 +3615,10 @@ function App() {
             activeTab={activeTab}
             activePages={orchardModulePages}
             groups={sidebarGroups}
-            expandedItemKey={expandedSidebarKey}
-            onToggleItem={(key) => setExpandedSidebarKey((current) => (current === key ? null : key))}
+            expandedGroupKey={visibleExpandedSidebarGroupKey}
+            expandedItemKey={visibleExpandedSidebarKey}
+            onToggleGroup={toggleSidebarGroup}
+            onToggleItem={toggleSidebarItem}
             onChange={(platform) => {
               openTab(getLastTabForPlatform(platform));
             }}
@@ -3268,11 +3640,20 @@ function App() {
               tabs={actionTabs}
               activeTab={activeTab}
               onChange={openTab}
+              actionButtons={activeTab === 'adminUsers' ? adminUserActionButtons : activeTab === 'supportDisputes' ? supportPanelActions : undefined}
+              activeAction={activeTab === 'adminUsers' ? getOrchardModulePage('adminUsers') : supportPanelAction}
+              onAction={(action) => {
+                if (activeTab === 'adminUsers') {
+                  setOrchardModulePages((current) => ({ ...current, adminUsers: action }));
+                } else {
+                  setSupportPanelAction(action as SupportPanelAction);
+                }
+              }}
             />
             <main className="admin-content-scroll flex-1 min-h-0 overflow-y-auto border-x border-slate-700 bg-slate-950 p-4 text-slate-100">
               {activeTab !== 'logistics' && (
                 <div className="mb-3 flex flex-wrap items-center gap-2 text-xs font-bold text-slate-500">
-                  <span>{activePlatform === 'orchard' ? 'Orchard Growers' : getAdminTabTitle(getDefaultTabForPlatform(activePlatform, adminRole), activePlatform)}</span>
+                  <span>{activePlatform === 'orchard' ? 'Orchard Growers' : getAdminTabTitle(getDefaultTabForPlatform(activePlatform, adminPermissionRole, currentAdminClass), activePlatform)}</span>
                   <span>/</span>
                   <span className="text-emerald-300">{activeTitle}</span>
                 </div>
@@ -3289,7 +3670,7 @@ function App() {
                     key={tab}
                     path={path}
                     element={
-                      canAccessAdminTab(adminRole, tab)
+                      canAccessAdminTab(adminPermissionRole, tab, currentAdminClass)
                         ? renderPanel(tab)
                         : <Navigate to={adminRoutePaths[defaultAllowedTab]} replace />
                     }
@@ -3309,6 +3690,46 @@ function App() {
             />
           </div>
         </section>
+        {profileEditorOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/80 p-3 backdrop-blur-sm" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeProfileEditor(); }}>
+            <form onSubmit={saveOwnAdminProfile} role="dialog" aria-modal="true" aria-labelledby="operator-profile-title" className="my-auto w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl shadow-black/50">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 id="operator-profile-title" className="text-lg font-extrabold text-white">Edit Profile</h2>
+                  <p className="mt-1 text-xs text-slate-400">Update your operator name, designation, and profile image.</p>
+                </div>
+                <button type="button" aria-label="Close profile editor" onClick={closeProfileEditor} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-800 text-lg text-slate-300 hover:bg-slate-700">×</button>
+              </div>
+              <div className="mt-4 flex items-center gap-4">
+                <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-700 bg-slate-950 text-xl font-extrabold text-emerald-200">
+                  {profileImagePreview
+                    ? <img src={profileImagePreview} alt="Profile preview" className="h-full w-full object-cover" />
+                    : (profileDraftName || admin.name || admin.email).split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase()}
+                </div>
+                <div>
+                  <input ref={profileImageInputRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={handleProfileImageChange} className="sr-only" />
+                  <button type="button" onClick={() => profileImageInputRef.current?.click()} className="min-h-10 rounded-lg border border-emerald-700 px-3 text-sm font-bold text-emerald-300 hover:bg-emerald-950">Change image</button>
+                  <p className="mt-1.5 text-xs text-slate-500">JPG, PNG, or WebP · up to 5 MB</p>
+                </div>
+              </div>
+              <label className="mt-4 block text-sm font-semibold text-slate-200">Name
+                <input value={profileDraftName} onChange={(event) => setProfileDraftName(event.target.value)} maxLength={100} required className="mt-1.5 h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-base text-white outline-none focus:border-emerald-400" />
+              </label>
+              <label className="mt-3 block text-sm font-semibold text-slate-200">Designation
+                <input value={profileDraftDesignation} onChange={(event) => setProfileDraftDesignation(event.target.value)} maxLength={100} required className="mt-1.5 h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-base text-white outline-none focus:border-emerald-400" />
+              </label>
+              <div className="mt-3 grid grid-cols-1 gap-2 text-xs text-slate-400 sm:grid-cols-2">
+                <p className="min-w-0 break-all"><span className="font-bold text-slate-300">Email:</span> {admin.email}</p>
+                <p className="min-w-0 break-all"><span className="font-bold text-slate-300">Employee ID:</span> {admin.employeeId || 'Not set'}</p>
+              </div>
+              {profileMessage && <p role="alert" className="mt-3 rounded-lg bg-red-950 px-3 py-2 text-sm text-red-200">{profileMessage}</p>}
+              <div className="mt-5 flex justify-end gap-2">
+                <button type="button" onClick={closeProfileEditor} className="min-h-10 rounded-lg border border-slate-700 px-4 text-sm font-bold text-slate-300 hover:bg-slate-800">Cancel</button>
+                <button type="submit" disabled={profileSaving} className="min-h-10 rounded-lg bg-emerald-600 px-4 text-sm font-extrabold text-white hover:bg-emerald-500 disabled:cursor-wait disabled:opacity-60">{profileSaving ? 'Saving…' : 'Save profile'}</button>
+              </div>
+            </form>
+          </div>
+        )}
         {viewingFile && <FilePreviewModal file={viewingFile} authHeaders={authHeaders} onClose={() => setViewingFile(null)} />}
       </div>
     </div>
@@ -3419,7 +3840,7 @@ function MarketSnapshotStrip({
   );
 }
 
-function getSidebarGroups(counts: Partial<Record<AdminTab, number>>, onLogout: () => void, role: AdminRole): SidebarGroup[] {
+function getSidebarGroups(counts: Partial<Record<AdminTab, number>>, onLogout: () => void, role: AdminRole, adminClass?: AdminClass): SidebarGroup[] {
   const groups: SidebarGroup[] = [
     {
       platform: 'orchard',
@@ -3529,25 +3950,23 @@ function getSidebarGroups(counts: Partial<Record<AdminTab, number>>, onLogout: (
         { label: 'Invoices / Chalan', icon: 'sales', tab: 'efruitInvoices' },
         { label: 'Transactions', icon: 'transaction', tab: 'transactions' },
         { label: 'Support & Disputes', icon: 'support', tab: 'supportDisputes' },
-        { label: 'Support Chat', icon: 'support', tab: 'supportChat' },
         { label: 'Analytics', icon: 'chart', tab: 'analytics' },
         { label: 'Settings', icon: 'settings', tab: 'efruitSettings' },
       ],
     },
     {
       platform: 'userManagement',
-      title: 'User Management',
+      title: 'Administrations',
       subtitle: 'Accounts and access',
       items: [
-        { label: 'Staff Users', icon: 'users', tab: 'staffUsers' },
         {
-          label: 'Admin Users',
-          icon: 'roles',
+          label: 'Human Resources',
+          icon: 'users',
           tab: 'adminUsers',
           count: counts.adminUsers,
+          openTabWhenExpanded: true,
           children: [
-            { label: 'Create Admin', tab: 'adminUsers' },
-            { label: 'Approved Admins', tab: 'adminUsers', count: counts.adminUsers },
+            { label: 'Assign Admin/Employee', tab: 'adminUsers' },
           ],
         },
         { label: 'Customers', icon: 'users', tab: 'customers' },
@@ -3617,7 +4036,7 @@ function getSidebarGroups(counts: Partial<Record<AdminTab, number>>, onLogout: (
       ...group,
       items: group.action
         ? group.items
-        : group.items.filter((item) => !item.tab || canAccessAdminTab(role, item.tab)),
+        : group.items.filter((item) => !item.tab || canAccessAdminTab(role, item.tab, adminClass)),
     }))
     .filter((group) => group.action || group.items.length > 0);
 }
@@ -3674,8 +4093,10 @@ function PlatformRail({
   activeTab,
   activePages,
   groups,
+  expandedGroupKey,
   expandedItemKey,
   onChange,
+  onToggleGroup,
   onOpenTab,
   onToggleItem,
 }: {
@@ -3683,15 +4104,19 @@ function PlatformRail({
   activeTab: AdminTab;
   activePages: OrchardModulePages;
   groups: SidebarGroup[];
+  expandedGroupKey: AdminPlatform | null;
   expandedItemKey: string | null;
   onChange: (platform: AdminPlatform) => void;
+  onToggleGroup: (platform: AdminPlatform) => void;
   onOpenTab: (platform: AdminPlatform, tab: AdminTab, childLabel?: string, parentTab?: AdminTab) => void;
   onToggleItem: (key: string) => void;
 }) {
   return (
     <aside className="admin-platform-scroll h-full overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/40 p-2">
       <div className="flex h-full flex-col gap-2">
-        {groups.map((group) => (
+        {groups.map((group) => {
+          const groupExpanded = expandedGroupKey === group.platform;
+          return (
           <div
             key={group.title}
             className={`rounded-lg border px-2 py-3 ${
@@ -3700,24 +4125,41 @@ function PlatformRail({
                 : 'border-slate-700 bg-slate-900 text-slate-200'
             }`}
           >
-            <button type="button" onClick={() => (group.action ? group.action() : onChange(group.platform))} className="w-full text-left">
-              <span className="block text-base font-semibold whitespace-nowrap overflow-hidden text-ellipsis">{group.title}</span>
-              <span className="mt-1 block text-xs font-medium text-slate-400 whitespace-nowrap overflow-hidden text-ellipsis">{group.subtitle}</span>
+            <button
+              type="button"
+              onClick={() => {
+                if (group.action) group.action();
+                else {
+                  onToggleGroup(group.platform);
+                  if (activePlatform !== group.platform) onChange(group.platform);
+                }
+              }}
+              aria-expanded={group.action ? undefined : groupExpanded}
+              className="flex w-full items-center justify-between gap-2 text-left"
+            >
+              <span className="min-w-0">
+                <span className="block text-base font-semibold whitespace-nowrap overflow-hidden text-ellipsis">{group.title}</span>
+                <span className="mt-1 block text-xs font-medium text-slate-400 whitespace-nowrap overflow-hidden text-ellipsis">{group.subtitle}</span>
+              </span>
+              {!group.action && <span aria-hidden="true" className={`shrink-0 text-lg transition-transform ${groupExpanded ? 'rotate-90' : ''}`}>›</span>}
             </button>
-            <div className="mt-3 space-y-1">
+            {groupExpanded && <div className="mt-3 space-y-1">
               {group.items.map((item) => {
                 const itemKey = getSidebarItemKey(group, item);
                 const hasChildren = Boolean(item.children?.length);
                 const childSelected = item.children?.some((child) => isSidebarChildActive(item, child, activeTab, activePages)) || false;
-                const expanded = hasChildren && (expandedItemKey === itemKey || childSelected || activePlatform === group.platform);
-                const selected = Boolean(item.tab && (activeTab === item.tab || childSelected || expanded));
+                const expanded = hasChildren && expandedItemKey === itemKey;
+                const selected = Boolean(item.tab && (activeTab === item.tab || childSelected));
                 return (
                   <div key={item.label}>
                     <button
                       type="button"
                       onClick={() => {
                         if (item.action) item.action();
-                        else if (hasChildren) onToggleItem(itemKey);
+                        else if (hasChildren) {
+                          if (item.openTabWhenExpanded && item.tab) onOpenTab(group.platform, item.tab);
+                          onToggleItem(itemKey);
+                        }
                         else if (item.tab) onOpenTab(group.platform, item.tab);
                       }}
                       aria-expanded={hasChildren ? expanded : undefined}
@@ -3726,10 +4168,11 @@ function PlatformRail({
                       }`}
                     >
                       <MenuIcon name={item.icon} />
-                      <span>
+                      <span className="min-w-0 flex-1">
                         {item.label}
                         {typeof item.count === 'number' && ` (${item.count})`}
                       </span>
+                      {hasChildren && <span aria-hidden="true" className={`shrink-0 text-base transition-transform ${expanded ? 'rotate-90' : ''}`}>›</span>}
                     </button>
                     {expanded && (
                       <div className="mt-1 space-y-1 pl-5">
@@ -3758,9 +4201,10 @@ function PlatformRail({
                   </div>
                 );
               })}
-            </div>
+            </div>}
           </div>
-        ))}
+          );
+        })}
       </div>
     </aside>
   );
@@ -3771,9 +4215,11 @@ function MobileAdminMenu({
   activePlatform,
   activeTab,
   activePages,
+  expandedGroupKey,
   expandedItemKey,
   onOpenTab,
   onOpenPlatform,
+  onToggleGroup,
   onToggleItem,
   onRefresh,
   onDownload,
@@ -3785,9 +4231,11 @@ function MobileAdminMenu({
   activePlatform: AdminPlatform;
   activeTab: AdminTab;
   activePages: OrchardModulePages;
+  expandedGroupKey: AdminPlatform | null;
   expandedItemKey: string | null;
   onOpenTab: (tab: AdminTab, childLabel?: string, parentTab?: AdminTab) => void;
   onOpenPlatform: (platform: AdminPlatform) => void;
+  onToggleGroup: (platform: AdminPlatform) => void;
   onToggleItem: (key: string) => void;
   onRefresh: () => void;
   onDownload: () => void;
@@ -3805,16 +4253,11 @@ function MobileAdminMenu({
     onClose();
   };
 
-  const selectPlatform = (platform: AdminPlatform) => {
-    onOpenPlatform(platform);
-    onClose();
-  };
-
   return (
     <>
       <button
         type="button"
-        aria-label="Close admin menu"
+        aria-label="Close OGMP menu"
         className="admin-mobile-menu-backdrop fixed inset-0 z-30 bg-slate-950/70 backdrop-blur-sm lg:hidden"
         onClick={onClose}
       />
@@ -3822,11 +4265,11 @@ function MobileAdminMenu({
         id="mobile-admin-menu"
         role="dialog"
         aria-modal="true"
-        aria-label="Admin navigation"
+        aria-label="OGMP navigation"
         className="admin-mobile-menu fixed z-40 lg:hidden"
       >
       <div className="mb-2 flex items-center justify-between gap-3 border-b border-slate-800 pb-2">
-        <span className="text-sm font-black text-white">Admin Menu</span>
+        <span className="text-sm font-black text-white" title="Orchard Growers Management Panel">OGMP</span>
         <button
           type="button"
           onClick={onClose}
@@ -3837,7 +4280,9 @@ function MobileAdminMenu({
         </button>
       </div>
       <div className="space-y-2">
-        {groups.map((group) => (
+        {groups.map((group) => {
+          const groupExpanded = expandedGroupKey === group.platform;
+          return (
           <section
             key={group.title}
             className={`rounded-lg border px-2 py-2 ${
@@ -3848,29 +4293,42 @@ function MobileAdminMenu({
           >
             <button
               type="button"
-              onClick={() => (group.action ? runAction(group.action) : selectPlatform(group.platform))}
+              onClick={() => {
+                if (group.action) runAction(group.action);
+                else {
+                  onToggleGroup(group.platform);
+                  if (activePlatform !== group.platform) onOpenPlatform(group.platform);
+                }
+              }}
+              aria-expanded={group.action ? undefined : groupExpanded}
               className="flex w-full items-center justify-between gap-2 text-left"
             >
               <span className="min-w-0">
                 <span className="block truncate text-sm font-bold">{group.title}</span>
                 <span className="mt-0.5 block truncate text-[11px] font-semibold text-slate-400">{group.subtitle}</span>
               </span>
-              <MenuIcon name={group.items[0]?.icon || 'dashboard'} />
+              <span className="flex shrink-0 items-center gap-2" aria-hidden="true">
+                <MenuIcon name={group.items[0]?.icon || 'dashboard'} />
+                {!group.action && <span className={`transition-transform ${groupExpanded ? 'rotate-90' : ''}`}>›</span>}
+              </span>
             </button>
-            <div className="mt-2 grid grid-cols-2 gap-1">
+            {groupExpanded && <div className="mt-2 grid grid-cols-2 gap-1">
               {group.items.map((item) => {
                 const itemKey = getSidebarItemKey(group, item);
                 const hasChildren = Boolean(item.children?.length);
                 const childSelected = item.children?.some((child) => isSidebarChildActive(item, child, activeTab, activePages)) || false;
-                const expanded = hasChildren && (expandedItemKey === itemKey || childSelected || activePlatform === group.platform);
-                const selected = Boolean(item.tab && (activeTab === item.tab || childSelected || expanded));
+                const expanded = hasChildren && expandedItemKey === itemKey;
+                const selected = Boolean(item.tab && (activeTab === item.tab || childSelected));
                 return (
                   <div key={item.label} className={expanded ? 'col-span-2' : ''}>
                     <button
                       type="button"
                       onClick={() => {
                         if (item.action) runAction(item.action);
-                        else if (hasChildren) onToggleItem(itemKey);
+                        else if (hasChildren) {
+                          if (item.openTabWhenExpanded && item.tab) onOpenTab(item.tab);
+                          onToggleItem(itemKey);
+                        }
                         else if (item.tab) selectTab(item.tab);
                       }}
                       aria-expanded={hasChildren ? expanded : undefined}
@@ -3879,10 +4337,11 @@ function MobileAdminMenu({
                       }`}
                     >
                       <MenuIcon name={item.icon} />
-                      <span className="min-w-0 truncate">
+                      <span className="min-w-0 flex-1 truncate">
                         {item.label}
                         {typeof item.count === 'number' && ` (${item.count})`}
                       </span>
+                      {hasChildren && <span aria-hidden="true" className={`shrink-0 text-sm transition-transform ${expanded ? 'rotate-90' : ''}`}>›</span>}
                     </button>
                     {expanded && (
                       <div className="mt-1 grid grid-cols-2 gap-1 pl-4">
@@ -3914,9 +4373,10 @@ function MobileAdminMenu({
                   </div>
                 );
               })}
-            </div>
+            </div>}
           </section>
-        ))}
+          );
+        })}
         <section className="grid grid-cols-3 gap-2 border-t border-slate-800 pt-2">
           <button
             type="button"
@@ -4135,6 +4595,9 @@ function AdminButtonTabs({
   showTabs = true,
   isFullscreen = false,
   onFullscreen,
+  actionButtons,
+  activeAction,
+  onAction,
 }: {
   tabs: { id: AdminTab; label: string; count?: number }[];
   activeTab: AdminTab;
@@ -4143,26 +4606,46 @@ function AdminButtonTabs({
   showTabs?: boolean;
   isFullscreen?: boolean;
   onFullscreen?: () => void;
+  actionButtons?: { id: string; label: string; count?: number }[];
+  activeAction?: string;
+  onAction?: (action: string) => void;
 }) {
   return (
     <nav className="admin-button-tabs flex-shrink-0 flex items-center gap-1 overflow-x-auto border border-slate-700 bg-slate-900 px-2 py-1">
       {showTabs && (
         <>
           <span className="shrink-0 px-2 text-sm font-semibold text-slate-300">Panel Actions</span>
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => onChange(tab.id)}
-              className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-bold transition ${
-                activeTab === tab.id
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-              }`}
-            >
-              {tab.label}
-              {typeof tab.count === 'number' && <span className="ml-1 text-xs">({tab.count})</span>}
-            </button>
-          ))}
+          {actionButtons
+            ? actionButtons.map((action) => (
+              <button
+                key={action.id}
+                type="button"
+                aria-pressed={activeAction === action.id}
+                onClick={() => onAction?.(action.id)}
+                className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-bold transition ${
+                  activeAction === action.id
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                }`}
+              >
+                {action.label}
+                {typeof action.count === 'number' && <span className="ml-1 text-xs">({action.count})</span>}
+              </button>
+            ))
+            : tabs.map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => onChange(tab.id)}
+                className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-bold transition ${
+                  activeTab === tab.id
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                }`}
+              >
+                {tab.label}
+                {typeof tab.count === 'number' && <span className="ml-1 text-xs">({tab.count})</span>}
+              </button>
+            ))}
         </>
       )}
       {showFullscreen && (
@@ -4234,11 +4717,10 @@ function getAdminTabTitle(activeTab: AdminTab, activePlatform: AdminPlatform) {
   if (activeTab === 'deals') return 'eFruitMandi Deals';
   if (activeTab === 'transactions') return 'eFruitMandi Transactions';
   if (activeTab === 'supportDisputes') return 'eFruitMandi Support & Disputes';
-  if (activeTab === 'supportChat') return 'eFruitMandi Support Chat';
   if (activeTab === 'analytics') return 'eFruitMandi Analytics';
   if (activeTab === 'efruitSettings') return 'eFruitMandi Settings';
   if (activeTab === 'staffUsers') return 'Staff Users';
-  if (activeTab === 'adminUsers') return 'Admin Users / Admin Management';
+  if (activeTab === 'adminUsers') return 'Human Resources';
   if (activeTab === 'customers') return 'Customers';
   if (activeTab === 'sellers') return 'Sellers / Growers / Farmers';
   if (activeTab === 'buyers') return 'Buyers';
@@ -4726,12 +5208,14 @@ function InventoryPanel({
   products,
   onUpdateStock,
   onDeleteProduct,
+  canDeleteProducts,
   onOpenTab,
   activePage,
 }: {
   products: AdminProduct[];
   onUpdateStock: (product: AdminProduct) => void;
   onDeleteProduct: (product: AdminProduct) => void;
+  canDeleteProducts: boolean;
   onOpenTab: (tab: AdminTab) => void;
   activePage: string;
 }) {
@@ -4790,7 +5274,7 @@ function InventoryPanel({
                     </span>
                   </td>
                   <td className="px-4 py-3">
-                    {product && (
+                    {product && canDeleteProducts && (
                       <button type="button" onClick={() => onDeleteProduct(product)} className="rounded-lg bg-rose-700 px-3 py-2 text-xs font-bold text-white hover:bg-rose-600">
                         Delete
                       </button>
@@ -5991,11 +6475,13 @@ function OrchardProductsTable({
   onEdit,
   onDelete,
   onViewFile,
+  canDeleteProducts,
 }: {
   products: AdminProduct[];
   onEdit: (product: AdminProduct) => void;
   onDelete: (product: AdminProduct) => void;
   onViewFile: (file: UploadedFile) => void;
+  canDeleteProducts: boolean;
 }) {
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
@@ -6044,9 +6530,7 @@ function OrchardProductsTable({
                     <button type="button" onClick={() => onEdit(product)} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-500">
                       Edit
                     </button>
-                    <button type="button" onClick={() => onDelete(product)} className="rounded-lg bg-rose-700 px-3 py-2 text-xs font-bold text-white hover:bg-rose-600">
-                      Delete
-                    </button>
+                    {canDeleteProducts && <button type="button" onClick={() => onDelete(product)} className="rounded-lg bg-rose-700 px-3 py-2 text-xs font-bold text-white hover:bg-rose-600">Delete</button>}
                   </div>
                 </td>
               </tr>
@@ -6135,66 +6619,111 @@ function AdminUsersPanel({
   onAction,
   onChangeClass,
   onView,
+  onDelete,
+  viewerClass,
+  viewerRole,
+  viewerId,
 }: {
   apiBase: string;
   authHeaders: Record<string, string>;
   activePage: string;
   admins: AdminAccount[];
-  onCreate: (payload: { name: string; email: string; phone: string; adminClass: string; role: string; status: string }) => void;
-  onAction: (admin: AdminAccount, action: 'approve' | 'reject' | 'suspend' | 'activate' | 'reset-password') => void;
+  onCreate: (payload: { name: string; designation: string; employeeId: string; email: string; phone: string; accountType: 'ADMIN' | 'EMPLOYEE'; adminClass: string; role: string; status: string }) => void;
+  onAction: (admin: AdminAccount, action: 'approve' | 'reject' | 'suspend' | 'activate' | 'terminate' | 'reset-password') => void;
   onChangeClass: (admin: AdminAccount) => void;
   onView: (admin: AdminAccount) => void;
+  onDelete: (admin: AdminAccount) => void;
+  viewerClass?: AdminClass;
+  viewerRole?: AdminRole;
+  viewerId?: string;
 }) {
   const [draft, setDraft] = useState({
     name: '',
+    designation: '',
+    employeeId: '',
     email: '',
     phone: '',
+    accountType: 'EMPLOYEE' as 'ADMIN' | 'EMPLOYEE',
     adminClass: 'CLASS_III',
     role: 'EMPLOYEE',
     status: 'PENDING',
   });
-  const updateDraft = (field: keyof typeof draft, value: string) => setDraft((current) => ({ ...current, [field]: value }));
+  const viewerCanApprove = viewerClass === 'CLASS_I' && Boolean(viewerRole && viewerRole !== 'EMPLOYEE');
+  const updateDraft = (field: keyof typeof draft, value: string) => setDraft((current) => {
+    const next = { ...current, [field]: value };
+    if (field === 'role') {
+      if (!viewerCanApprove) next.status = 'PENDING';
+    }
+    return next;
+  });
+  const assignableCategories = adminUserCategoryTabs.filter((category) => {
+    if (!viewerRole || viewerRole === 'EMPLOYEE') return false;
+    if (category.employee) return true;
+    if (viewerClass === 'CLASS_I') return true;
+    if (viewerClass === 'CLASS_II') return category.adminClass === 'CLASS_III';
+    return viewerClass === 'CLASS_III' && category.adminClass === 'CLASS_III';
+  });
+  const selectedCategory = assignableCategories.find((category) =>
+    category.adminClass === draft.adminClass && category.employee === (draft.accountType === 'EMPLOYEE')
+  ) || assignableCategories[0];
+  const selectCategory = (categoryId: string) => {
+    const category = assignableCategories.find((entry) => entry.id === categoryId);
+    if (!category) return;
+    setDraft((current) => ({
+      ...current,
+      adminClass: category.adminClass,
+      accountType: category.employee ? 'EMPLOYEE' : 'ADMIN',
+      role: category.employee
+        ? ['ADMIN', 'SUPER_ADMIN'].includes(current.role) ? 'EMPLOYEE' : current.role
+        : current.role === 'EMPLOYEE' ? 'ADMIN' : current.role,
+      status: viewerCanApprove ? current.status : 'PENDING',
+    }));
+  };
   const submitDraft = (event: FormEvent) => {
     event.preventDefault();
     onCreate(draft);
   };
 
-  if (activePage === 'Create Admin') {
+  if (activePage === 'Assign Admin/Employee') {
     return (
       <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
         <div className="mb-4">
-          <h2 className="text-lg font-bold text-white">Create Admin</h2>
-          <p className="mt-1 text-sm font-semibold text-slate-400">Assign class, role, and initial status. New admins must verify OTP and set password on first login.</p>
+          <h2 className="text-lg font-bold text-white">Assign Admin/Employee</h2>
         </div>
         <form onSubmit={submitDraft} className="grid gap-4 lg:grid-cols-2">
-          <AdminInput label="Name" value={draft.name} onChange={(value) => updateDraft('name', value)} placeholder="Admin name" />
-          <AdminInput label="Email" value={draft.email} onChange={(value) => updateDraft('email', value)} placeholder="admin@orchardgrowers.in" type="email" />
+          <AdminInput label="Name" value={draft.name} onChange={(value) => updateDraft('name', value)} placeholder="Full name" required maxLength={100} />
+          <AdminInput label="Designation" value={draft.designation} onChange={(value) => updateDraft('designation', value)} placeholder={draft.accountType === 'EMPLOYEE' ? 'e.g. Branch Manager' : 'e.g. Founder'} required maxLength={100} />
+          <AdminInput label="Employee ID" value={draft.employeeId} onChange={(value) => updateDraft('employeeId', value)} placeholder="e.g. OGPL/2026/000001" required maxLength={64} />
+          <AdminInput label="Email" value={draft.email} onChange={(value) => updateDraft('email', value)} placeholder="admin@orchardgrowers.in" type="email" required maxLength={254} />
           <AdminInput label="Phone Optional" value={draft.phone} onChange={(value) => updateDraft('phone', value)} placeholder="Phone number" />
           <label className="block text-sm font-bold text-slate-300">
-            Admin Class
-            <select value={draft.adminClass} onChange={(event) => updateDraft('adminClass', event.target.value)} className="mt-2 h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-white outline-none focus:border-emerald-400">
-              <option value="CLASS_II">CLASS_II</option>
-              <option value="CLASS_III">CLASS_III</option>
+            Admin / Employee Category
+            <select value={selectedCategory?.id || ''} onChange={(event) => selectCategory(event.target.value)} className="mt-2 h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-white outline-none focus:border-emerald-400">
+              {assignableCategories.map((category) => (
+                <option key={category.id} value={category.id}>
+                  {category.label} · {category.employee ? employeeClassDescriptions[category.adminClass] : adminClassDescriptions[category.adminClass]}
+                </option>
+              ))}
             </select>
           </label>
           <label className="block text-sm font-bold text-slate-300">
             Role / Department / Unit Access
             <select value={draft.role} onChange={(event) => updateDraft('role', event.target.value)} className="mt-2 h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-white outline-none focus:border-emerald-400">
-              {Object.keys(adminRoleLabels).filter((role) => role !== 'SUPER_ADMIN' && role !== 'ADMIN').map((role) => (
+              {Object.keys(adminRoleLabels).filter((role) => role !== 'SUPER_ADMIN' && (draft.accountType === 'ADMIN' ? role !== 'EMPLOYEE' : role !== 'ADMIN')).map((role) => (
                 <option key={role} value={role}>{adminRoleLabels[role as AdminRole]}</option>
               ))}
             </select>
           </label>
           <label className="block text-sm font-bold text-slate-300">
             Initial Status
-            <select value={draft.status} onChange={(event) => updateDraft('status', event.target.value)} className="mt-2 h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-white outline-none focus:border-emerald-400">
+            <select value={viewerCanApprove ? draft.status : 'PENDING'} onChange={(event) => updateDraft('status', event.target.value)} disabled={!viewerCanApprove} className="mt-2 h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-white outline-none focus:border-emerald-400 disabled:opacity-70">
               <option value="PENDING">PENDING</option>
-              <option value="ACTIVE">ACTIVE</option>
+              {viewerCanApprove && <option value="ACTIVE">ACTIVE (Class I approval)</option>}
             </select>
           </label>
           <div className="lg:col-span-2">
             <button type="submit" className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-500">
-              Save Admin
+              Create {draft.accountType === 'EMPLOYEE' ? 'Employee' : 'Admin'} Account
             </button>
           </div>
         </form>
@@ -6208,15 +6737,15 @@ function AdminUsersPanel({
       <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold text-white">{activePage === 'Approved Admins' ? 'Approved Admins' : 'Admin Users / Admin Management'}</h2>
-          <p className="mt-1 text-sm font-semibold text-slate-400">Class I approval, class changes, status control, and first-login password setup.</p>
+          <h2 className="text-lg font-bold text-white">{activePage === 'Approved Admins' ? 'Approved Admins' : activePage}</h2>
+          <p className="mt-1 text-sm font-semibold text-slate-400">Class I Admins approve and delete approved profiles. Admin and Employee categories follow the Founder, Board, unit/branch, permanent, and temporary staffing structure.</p>
         </div>
       </div>
       <div className="overflow-x-auto rounded-xl border border-slate-800">
-        <table className="min-w-[1100px] w-full divide-y divide-slate-800 text-left text-sm">
+        <table className="min-w-[1360px] w-full divide-y divide-slate-800 text-left text-sm">
           <thead className="bg-slate-950 text-xs uppercase tracking-wide text-slate-400">
             <tr>
-              {['Name', 'Email', 'Phone', 'Admin Class', 'Role', 'Status', 'Created At', 'Approved By', 'Actions'].map((header) => (
+              {['Name', 'Designation', 'Employee ID', 'Email', 'Phone', 'Class / Category', 'Role', 'Status', 'Created At', 'Approved By', 'Actions'].map((header) => (
                 <th key={header} className="px-3 py-3">{header}</th>
               ))}
             </tr>
@@ -6224,13 +6753,26 @@ function AdminUsersPanel({
           <tbody className="divide-y divide-slate-800 bg-slate-900">
             {admins.map((admin) => {
               const approvedBy = typeof admin.approvedBy === 'object' ? admin.approvedBy?.email || admin.approvedBy?.name : admin.approvedBy || (admin.status === 'ACTIVE' ? 'Approved' : '');
+              const accountType = getAdminAccountType(admin);
+              const isEmployee = accountType === 'EMPLOYEE';
+              const isSelf = Boolean(viewerId && String(admin._id || admin.id || '') === String(viewerId));
+              const canManage = !isSelf && (admin.role !== 'SUPER_ADMIN' || viewerClass === 'CLASS_I') && canCurrentAdminManageAccount(viewerClass, viewerRole, admin.adminClass || 'CLASS_III', admin.role, accountType);
+              const canApproveTarget = viewerCanApprove && canManage;
+              const isActive = admin.status === 'ACTIVE';
+              const canDelete = viewerCanApprove && isActive && !isSelf;
+              const canChangeClass = canManage && (isEmployee || viewerClass === 'CLASS_I');
               return (
                 <tr key={admin._id || admin.id || admin.email}>
                   <td className="px-3 py-3 font-bold text-white">{admin.name || 'Unnamed admin'}</td>
+                  <td className="px-3 py-3 text-slate-300">{admin.designation || '—'}</td>
+                  <td className="px-3 py-3 text-slate-300">{admin.employeeId || '—'}</td>
                   <td className="px-3 py-3 text-slate-300">{admin.email || 'No email'}</td>
                   <td className="px-3 py-3 text-slate-300">{admin.phone || 'Optional'}</td>
-                  <td className="px-3 py-3 text-slate-300">{admin.adminClass || 'CLASS_III'}</td>
-                  <td className="px-3 py-3 text-slate-300">{admin.roleLabel || admin.role || 'EMPLOYEE'}</td>
+                  <td className="px-3 py-3 text-slate-300">
+                    {(admin.adminClass || 'CLASS_III').replace('CLASS_', 'Class ')} {isEmployee ? 'Employees' : 'Admins'}
+                    <div className="mt-1 text-xs text-emerald-300">{isEmployee ? employeeClassDescriptions[admin.adminClass || 'CLASS_III'] : adminClassDescriptions[admin.adminClass || 'CLASS_III']}</div>
+                  </td>
+                  <td className="px-3 py-3 text-slate-300">{isEmployee ? 'Employee' : admin.roleLabel || admin.role || 'Admin'}</td>
                   <td className="px-3 py-3">
                     <span className="rounded-full bg-slate-800 px-2 py-1 text-xs font-bold text-emerald-300">{admin.status || 'PENDING'}</span>
                   </td>
@@ -6238,13 +6780,15 @@ function AdminUsersPanel({
                   <td className="px-3 py-3 text-slate-400">{approvedBy || 'Not approved'}</td>
                   <td className="px-3 py-3">
                     <div className="flex flex-wrap gap-2">
-                      <button onClick={() => onAction(admin, 'approve')} className="rounded-lg bg-emerald-700 px-2 py-1 text-xs font-bold text-white hover:bg-emerald-600">Approve</button>
-                      <button onClick={() => onAction(admin, 'reject')} className="rounded-lg bg-rose-800 px-2 py-1 text-xs font-bold text-white hover:bg-rose-700">Reject</button>
-                      <button onClick={() => onAction(admin, 'suspend')} className="rounded-lg bg-amber-700 px-2 py-1 text-xs font-bold text-white hover:bg-amber-600">Suspend</button>
-                      <button onClick={() => onAction(admin, 'activate')} className="rounded-lg bg-slate-700 px-2 py-1 text-xs font-bold text-white hover:bg-slate-600">Activate</button>
-                      <button onClick={() => onChangeClass(admin)} className="rounded-lg bg-slate-700 px-2 py-1 text-xs font-bold text-white hover:bg-slate-600">Change Class</button>
-                      <button onClick={() => onAction(admin, 'reset-password')} className="rounded-lg bg-slate-700 px-2 py-1 text-xs font-bold text-white hover:bg-slate-600">Reset Password</button>
+                      {canApproveTarget && admin.status === 'PENDING' && <button onClick={() => onAction(admin, 'approve')} className="rounded-lg bg-emerald-700 px-2 py-1 text-xs font-bold text-white hover:bg-emerald-600">Approve</button>}
+                      {canApproveTarget && admin.status === 'PENDING' && <button onClick={() => onAction(admin, 'reject')} className="rounded-lg bg-rose-800 px-2 py-1 text-xs font-bold text-white hover:bg-rose-700">Reject</button>}
+                      {canManage && isActive && <button onClick={() => onAction(admin, 'suspend')} className="rounded-lg bg-amber-700 px-2 py-1 text-xs font-bold text-white hover:bg-amber-600">Suspend</button>}
+                      {canManage && ['SUSPENDED', 'TERMINATED'].includes(String(admin.status || '').toUpperCase()) && <button onClick={() => onAction(admin, 'activate')} className="rounded-lg bg-slate-700 px-2 py-1 text-xs font-bold text-white hover:bg-slate-600">Reactivate</button>}
+                      {canManage && !['TERMINATED', 'REJECTED'].includes(String(admin.status || '').toUpperCase()) && <button onClick={() => onAction(admin, 'terminate')} className="rounded-lg bg-rose-900 px-2 py-1 text-xs font-bold text-white hover:bg-rose-800">Terminate</button>}
+                      {canChangeClass && <button onClick={() => onChangeClass(admin)} className="rounded-lg bg-slate-700 px-2 py-1 text-xs font-bold text-white hover:bg-slate-600">Change Class</button>}
+                      {canManage && <button onClick={() => onAction(admin, 'reset-password')} className="rounded-lg bg-slate-700 px-2 py-1 text-xs font-bold text-white hover:bg-slate-600">Reset Password</button>}
                       <button onClick={() => onView(admin)} className="rounded-lg bg-white px-2 py-1 text-xs font-bold text-slate-950 hover:bg-emerald-100">View Details</button>
+                      {canDelete && <button onClick={() => onDelete(admin)} className="rounded-lg bg-rose-800 px-2 py-1 text-xs font-bold text-white hover:bg-rose-700">Delete</button>}
                     </div>
                   </td>
                 </tr>
@@ -6525,249 +7069,389 @@ function EfruitTransactionsPanel({
   );
 }
 
-async function fetchAdminSupportJson(path: string, token: string, init: RequestInit = {}) {
-  if (!API_BASE) throw new Error('Admin API URL is not configured.');
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    credentials: 'omit',
-    headers: {
-      Accept: 'application/json',
-      Authorization: `Bearer ${token}`,
-      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-    },
-  });
-  let result: Record<string, unknown> = {};
-  try {
-    const payload = await response.json();
-    if (payload && typeof payload === 'object' && !Array.isArray(payload)) result = payload as Record<string, unknown>;
-  } catch { /* Use the status below for non-JSON errors. */ }
-  if (!response.ok) throw new Error(String(result.msg || `Admin support request failed (${response.status}).`));
-  return result;
-}
-
-function formatSupportChatTime(value?: string) {
-  if (!value) return '';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
-}
-
 function EfruitSupportDisputesPanel({
   tickets,
   refunds,
   token,
-  showRecords = true,
-  showChat = true,
+  view,
 }: {
   tickets: AdminErpTicket[];
   refunds: AdminErpRefund[];
   token: string;
-  showRecords?: boolean;
-  showChat?: boolean;
+  view: SupportPanelAction;
 }) {
-  const [chatTickets, setChatTickets] = useState<AdminErpTicket[]>([]);
-  const [inboxLoading, setInboxLoading] = useState(true);
+  const [chatTickets, setChatTickets] = useState<AdminChatInboxTicket[]>([]);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState('');
+  const [liveAgents, setLiveAgents] = useState<{ id: string; name: string; profileImage: string; position: number }[]>([]);
+  const [liveQueueError, setLiveQueueError] = useState('');
+  const [presenceLive, setPresenceLive] = useState(false);
+  const [presenceBusy, setPresenceBusy] = useState(false);
+  const [presenceError, setPresenceError] = useState('');
   const [selectedTicketNumber, setSelectedTicketNumber] = useState('');
-  const [conversation, setConversation] = useState<AdminSupportChatConversation | null>(null);
-  const [inboxError, setInboxError] = useState('');
+  const [conversation, setConversation] = useState<AdminChatConversation | null>(null);
   const [conversationError, setConversationError] = useState('');
   const [replyDraft, setReplyDraft] = useState('');
-  const [savingReply, setSavingReply] = useState(false);
-  const [savingStatus, setSavingStatus] = useState(false);
-  const [actionError, setActionError] = useState('');
-  const selectedTicket = chatTickets.find((ticket) => ticket.ticketNumber === selectedTicketNumber);
-  const openTickets = [...tickets, ...chatTickets].filter((ticket) => !['RESOLVED', 'CLOSED', 'CANCELLED'].includes(String(ticket.status || '').toUpperCase()));
-  const activeRefunds = refunds.filter((refund) => !['REFUNDED', 'REJECTED', 'CANCELLED'].includes(String(refund.status || '').toUpperCase()));
+  const [replySaving, setReplySaving] = useState(false);
+  const [statusSaving, setStatusSaving] = useState(false);
+  const chatView = view === 'allChats' || view === 'liveChats';
 
   useEffect(() => {
-    if (!token || !showChat) return undefined;
-    let active = true;
-    let loading = false;
-    const refreshInbox = async () => {
-      if (loading) return;
-      loading = true;
-      try {
-        const result = await fetchAdminSupportJson('/admin/erp/support/chatbot-inbox?limit=100', token);
-        if (!active) return;
-        const nextTickets = Array.isArray(result.tickets) ? result.tickets as AdminErpTicket[] : [];
-        setChatTickets(nextTickets);
-        setSelectedTicketNumber((current) => current || nextTickets[0]?.ticketNumber || '');
-        setInboxError('');
-      } catch (error) {
-        if (active) setInboxError(error instanceof Error ? error.message : 'Could not refresh the support inbox.');
-      } finally {
-        if (active) setInboxLoading(false);
-        loading = false;
-      }
-    };
-    refreshInbox();
-    const timer = window.setInterval(refreshInbox, 15000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [token, showChat]);
-
-  useEffect(() => {
-    if (!token || !showChat || !selectedTicketNumber) {
-      setConversation(null);
+    if (!chatView || !token) {
+      setChatLoading(false);
+      setChatError('');
       return undefined;
     }
+
+    let active = true;
+    let inboxLoading = false;
+    let rosterLoading = false;
+    const refreshChatInbox = async () => {
+      if (inboxLoading) return;
+      inboxLoading = true;
+      try {
+        if (!API_BASE) throw new Error('Admin API URL is not configured.');
+        const response = await fetch(`${API_BASE}/admin/erp/support/chatbot-inbox?limit=100`, {
+          credentials: 'omit',
+          headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+        });
+        const result = await readResponseJson(response);
+        if (!response.ok) throw new Error(String(result.msg || `Could not load chats (${response.status}).`));
+        if (active) {
+          setChatTickets(Array.isArray(result.tickets) ? result.tickets as AdminChatInboxTicket[] : []);
+          setChatError('');
+        }
+      } catch (error) {
+        if (active) setChatError(error instanceof Error ? error.message : 'Could not load chats.');
+      } finally {
+        if (active) setChatLoading(false);
+        inboxLoading = false;
+      }
+    };
+    const refreshLiveAgents = async () => {
+      if (rosterLoading) return;
+      rosterLoading = true;
+      try {
+        if (!API_BASE) throw new Error('Admin API URL is not configured.');
+        const response = await fetch(`${API_BASE}/user/chatbot-support/agents`, { credentials: 'omit', cache: 'no-store', headers: { Accept: 'application/json' } });
+        const result = await readResponseJson(response);
+        if (!response.ok) throw new Error(String(result.msg || `Could not load live representatives (${response.status}).`));
+        if (active) {
+          setLiveAgents(Array.isArray(result.agents) ? result.agents : []);
+          setLiveQueueError('');
+        }
+      } catch (error) {
+        if (active) {
+          setLiveAgents([]);
+          setLiveQueueError(error instanceof Error ? error.message : 'Could not load live representatives.');
+        }
+      } finally {
+        rosterLoading = false;
+      }
+    };
+
+    setChatLoading(true);
+    void refreshChatInbox();
+    void refreshLiveAgents();
+    const timer = window.setInterval(() => { void refreshChatInbox(); void refreshLiveAgents(); }, 15000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [chatView, token]);
+
+  useEffect(() => {
+    if (!token || !API_BASE) return undefined;
+    let active = true;
+    const loadPresence = async () => {
+      try {
+        const response = await fetch(`${API_BASE}/admin/erp/support/presence`, {
+          credentials: 'omit',
+          headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        });
+        const result = await readResponseJson(response);
+        if (!response.ok) throw new Error(String(result.msg || 'Could not load live availability.'));
+        if (active) {
+          setPresenceLive(Boolean(result.presence?.isLive));
+          setPresenceError('');
+        }
+      } catch (error) {
+        if (active) setPresenceError(error instanceof Error ? error.message : 'Could not load live availability.');
+      }
+    };
+    void loadPresence();
+    return () => { active = false; };
+  }, [token]);
+
+  useEffect(() => {
+    if (!token || !API_BASE || !presenceLive) return undefined;
+    let active = true;
+    const heartbeat = async () => {
+      try {
+        const response = await fetch(`${API_BASE}/admin/erp/support/presence`, {
+          method: 'PATCH',
+          credentials: 'omit',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ isLive: true }),
+        });
+        const result = await readResponseJson(response);
+        if (!response.ok) throw new Error(String(result.msg || 'Live availability update failed.'));
+        if (active) setPresenceError('');
+      } catch (error) {
+        if (active) {
+          setPresenceError(error instanceof Error ? error.message : 'Live availability update failed.');
+          setPresenceLive(false);
+        }
+      }
+    };
+    const timer = window.setInterval(() => { void heartbeat(); }, 20000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [token, presenceLive]);
+
+  const updatePresence = async (isLive: boolean) => {
+    if (!API_BASE || !token || presenceBusy) return;
+    setPresenceBusy(true);
+    setPresenceError('');
+    try {
+      const response = await fetch(`${API_BASE}/admin/erp/support/presence`, {
+        method: 'PATCH',
+        credentials: 'omit',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ isLive }),
+      });
+      const result = await readResponseJson(response);
+      if (!response.ok) throw new Error(String(result.msg || 'Could not change live availability.'));
+      setPresenceLive(Boolean(result.presence?.isLive));
+    } catch (error) {
+      setPresenceError(error instanceof Error ? error.message : 'Could not change live availability.');
+    } finally {
+      setPresenceBusy(false);
+    }
+  };
+
+  const displayedChatTickets = view === 'liveChats'
+    ? chatTickets.filter((ticket) => ticket.humanSupportRequested !== false && !['RESOLVED', 'CLOSED', 'CANCELLED'].includes(String(ticket.status || '').toUpperCase()))
+    : chatTickets;
+
+  useEffect(() => {
+    if (!chatView) return;
+    if (!displayedChatTickets.length) {
+      setSelectedTicketNumber('');
+      setConversation(null);
+      return;
+    }
+    if (!displayedChatTickets.some((ticket) => ticket.ticketNumber === selectedTicketNumber)) {
+      setSelectedTicketNumber(displayedChatTickets[0].ticketNumber || '');
+      setConversation(null);
+    }
+  }, [chatView, view, chatTickets, selectedTicketNumber]);
+
+  useEffect(() => {
+    if (!chatView || !token || !selectedTicketNumber || !API_BASE) return undefined;
     let active = true;
     let loadingConversation = false;
     const refreshConversation = async () => {
       if (loadingConversation) return;
       loadingConversation = true;
       try {
-        const result = await fetchAdminSupportJson(
-          `/admin/erp/support/tickets/${encodeURIComponent(selectedTicketNumber)}/conversation`,
-          token,
-        );
-        if (!active) return;
-        setConversation(result as unknown as AdminSupportChatConversation);
-        setConversationError('');
+        const response = await fetch(`${API_BASE}/admin/erp/support/tickets/${encodeURIComponent(selectedTicketNumber)}/conversation`, {
+          credentials: 'omit', cache: 'no-store',
+          headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+        });
+        const result = await readResponseJson(response);
+        if (!response.ok) throw new Error(String(result.msg || 'Could not load this conversation.'));
+        if (active) {
+          setConversation(result as AdminChatConversation);
+          setConversationError('');
+        }
       } catch (error) {
         if (active) setConversationError(error instanceof Error ? error.message : 'Could not load this conversation.');
       } finally {
         loadingConversation = false;
       }
     };
-    refreshConversation();
+    setConversationError('');
+    void refreshConversation();
     const timer = window.setInterval(refreshConversation, 15000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [token, selectedTicketNumber, showChat]);
+  }, [chatView, token, selectedTicketNumber]);
 
-  const sendStaffReply = async (event: FormEvent<HTMLFormElement>) => {
+  const sendChatReply = async (event: FormEvent) => {
     event.preventDefault();
     const message = replyDraft.trim();
-    if (!message || message.length > 2000 || savingReply || !selectedTicketNumber) return;
-    setSavingReply(true);
-    setActionError('');
+    if (!message || !conversation || replySaving || !selectedTicketNumber) return;
+    setReplySaving(true);
+    setConversationError('');
     try {
-      const result = await fetchAdminSupportJson(
-        `/admin/erp/support/tickets/${encodeURIComponent(selectedTicketNumber)}/messages`,
-        token,
-        { method: 'POST', body: JSON.stringify({ message }) },
-      );
-      const nextConversation = result as unknown as AdminSupportChatConversation;
-      setConversation(nextConversation);
+      const response = await fetch(`${API_BASE}/admin/erp/support/tickets/${encodeURIComponent(selectedTicketNumber)}/messages`, {
+        method: 'POST', credentials: 'omit',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ message }),
+      });
+      const result = await readResponseJson(response);
+      if (!response.ok) throw new Error(String(result.msg || 'Could not send reply.'));
+      setConversation(result as AdminChatConversation);
       setReplyDraft('');
-      const lastMessage = nextConversation.messages?.[nextConversation.messages.length - 1];
-      setChatTickets((current) => current.map((ticket) => ticket.ticketNumber === selectedTicketNumber
-        ? { ...ticket, status: nextConversation.status, lastMessage: lastMessage?.message || message, lastMessageAt: lastMessage?.createdAt }
-        : ticket));
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Could not send the staff reply.');
+      setConversationError(error instanceof Error ? error.message : 'Could not send reply.');
     } finally {
-      setSavingReply(false);
+      setReplySaving(false);
     }
   };
 
-  const changeTicketStatus = async (event: ChangeEvent<HTMLSelectElement>) => {
-    if (!selectedTicketNumber) return;
-    setSavingStatus(true);
-    setActionError('');
+  const changeChatStatus = async (status: string) => {
+    if (!selectedTicketNumber || statusSaving) return;
+    setStatusSaving(true);
+    setConversationError('');
     try {
-      const result = await fetchAdminSupportJson(
-        `/admin/erp/support/tickets/${encodeURIComponent(selectedTicketNumber)}/status`,
-        token,
-        { method: 'PATCH', body: JSON.stringify({ status: event.target.value }) },
-      );
-      const nextConversation = result as unknown as AdminSupportChatConversation;
-      setConversation(nextConversation);
-      setChatTickets((current) => current.map((ticket) => ticket.ticketNumber === selectedTicketNumber
-        ? { ...ticket, status: nextConversation.status }
-        : ticket));
+      const response = await fetch(`${API_BASE}/admin/erp/support/tickets/${encodeURIComponent(selectedTicketNumber)}/status`, {
+        method: 'PATCH', credentials: 'omit',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ status }),
+      });
+      const result = await readResponseJson(response);
+      if (!response.ok) throw new Error(String(result.msg || 'Could not update chat status.'));
+      setConversation(result as AdminChatConversation);
+      setChatTickets((current) => current.map((ticket) => ticket.ticketNumber === selectedTicketNumber ? { ...ticket, status } : ticket));
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Could not update the ticket status.');
+      setConversationError(error instanceof Error ? error.message : 'Could not update chat status.');
     } finally {
-      setSavingStatus(false);
+      setStatusSaving(false);
     }
   };
 
-  const conversationIsClosed = ['RESOLVED', 'CLOSED', 'CANCELLED'].includes(String(conversation?.status || '').toUpperCase());
-
-  return (
-    <>
-      {showRecords && <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
-        <div className="mb-4 grid gap-3 md:grid-cols-3">
-          <MetricCard label="Open Tickets" value={openTickets.length} />
-          <MetricCard label="Refund Cases" value={activeRefunds.length} />
-          <MetricCard label="Total Records" value={tickets.length + chatTickets.length + refunds.length} />
-        </div>
-        {(tickets.length > 0 || refunds.length > 0) && <ErpMiniTable
-          title="Existing Support & Refund Records"
-          rows={[
-            ...tickets.map((ticket, index) => ({
-              key: getAdminRecordKey(ticket, `ticket-${index}`),
-              primary: ticket.ticketNumber || ticket.type || 'Ticket',
+  const isClosed = (status?: string) => ['RESOLVED', 'CLOSED', 'CANCELLED'].includes(String(status || '').toUpperCase());
+  const isDispute = (ticket: AdminErpTicket) => String(ticket.type || '').toUpperCase() === 'DISPUTE';
+  const closedTickets = tickets.filter((ticket) => !isDispute(ticket) && isClosed(ticket.status));
+  const openTickets = tickets.filter((ticket) => !isDispute(ticket) && !isClosed(ticket.status));
+  const disputes = tickets.filter((ticket) => isDispute(ticket) && !isClosed(ticket.status));
+  const closedDisputes = tickets.filter((ticket) => isDispute(ticket) && isClosed(ticket.status));
+  const refundRows = refunds.map((refund, index) => ({
+    key: getAdminRecordKey(refund, `refund-case-${index}`),
+    primary: refund.provider || 'Refund',
+    secondary: refund.reason || refund.sourceOrder || 'Order',
+    amount: refund.amount,
+    status: refund.status || 'REQUESTED',
+  }));
+  const rows: { key: string; primary: string; secondary?: string; amount?: number; status?: string }[] =
+    view === 'allChats' || view === 'liveChats'
+      ? displayedChatTickets.map((ticket, index) => ({
+        key: getAdminRecordKey(ticket, `chat-${index}`),
+        primary: ticket.subject || ticket.ticketNumber || 'Support chat',
+        secondary: ticket.lastMessage || ticket.ticketNumber || 'Support conversation',
+        status: ticket.status || 'OPEN',
+      }))
+      : view === 'ticketsRaised'
+        ? openTickets.map((ticket, index) => ({
+          key: getAdminRecordKey(ticket, `ticket-${index}`),
+          primary: ticket.ticketNumber || ticket.type || 'Ticket',
+          secondary: ticket.subject || formatDate(ticket.createdAt),
+          status: ticket.status || 'OPEN',
+        }))
+        : view === 'closedTickets'
+          ? closedTickets.map((ticket, index) => ({
+            key: getAdminRecordKey(ticket, `closed-ticket-${index}`),
+            primary: ticket.ticketNumber || ticket.type || 'Ticket',
+            secondary: ticket.subject || formatDate(ticket.createdAt),
+            status: ticket.status || 'CLOSED',
+          }))
+          : view === 'disputes'
+            ? disputes.map((ticket, index) => ({
+              key: getAdminRecordKey(ticket, `dispute-${index}`),
+              primary: ticket.ticketNumber || 'Dispute',
               secondary: ticket.subject || formatDate(ticket.createdAt),
               status: ticket.status || 'OPEN',
-            })),
-            ...refunds.map((refund, index) => ({
-              key: getAdminRecordKey(refund, `refund-case-${index}`),
-              primary: refund.provider || 'Refund',
-              secondary: refund.reason || refund.sourceOrder || 'Order',
-              amount: refund.amount,
-              status: refund.status || 'REQUESTED',
-            })),
-          ].slice(0, 30)}
-        />}
-      </section>}
+            }))
+            : view === 'closedDisputes'
+              ? closedDisputes.map((ticket, index) => ({
+                key: getAdminRecordKey(ticket, `closed-dispute-${index}`),
+                primary: ticket.ticketNumber || 'Dispute',
+                secondary: ticket.subject || formatDate(ticket.createdAt),
+                status: ticket.status || 'CLOSED',
+              }))
+              : refundRows;
+  const activeLabel = supportPanelActions.find((action) => action.id === view)?.label || 'All Chats';
 
-      {showChat && <section className="grid gap-4 rounded-2xl border border-slate-800 bg-slate-900 p-4 xl:grid-cols-[minmax(250px,0.8fr)_minmax(0,1.7fr)]" aria-label="Human support chat inbox">
-        <div>
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <h2 className="text-lg font-extrabold text-white">Human support chat</h2>
-            <span className="text-xs text-slate-400">{chatTickets.length} tickets</span>
+  if (chatView) {
+    const selectedTicket = displayedChatTickets.find((ticket) => ticket.ticketNumber === selectedTicketNumber);
+    const selectedChatStatus = String(conversation?.status || selectedTicket?.status || 'OPEN').toUpperCase();
+    const conversationClosed = ['RESOLVED', 'CLOSED', 'CANCELLED'].includes(selectedChatStatus);
+    const permanentlyClosed = selectedChatStatus === 'CLOSED';
+    return (
+      <section className="space-y-4" aria-label="eFruitMandi live support desk">
+        <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div><h2 className="text-lg font-extrabold text-white">eFruitMandi Live Support</h2><p className="mt-1 text-sm text-slate-400">Public assistant conversations and live representative queue.</p></div>
+            <button type="button" onClick={() => updatePresence(!presenceLive)} disabled={presenceBusy} className={`min-h-10 rounded-lg px-4 text-sm font-extrabold text-white disabled:opacity-60 ${presenceLive ? 'bg-rose-700 hover:bg-rose-600' : 'bg-emerald-600 hover:bg-emerald-500'}`}>
+              {presenceBusy ? 'Updating…' : presenceLive ? 'Go offline' : 'Go live'}
+            </button>
           </div>
-          <p className="mb-3 text-xs text-slate-400">Inbox refreshes about every 15 seconds. This system does not track staff online status.</p>
-          {inboxError && <p role="alert" className="mb-3 rounded-lg bg-red-950 p-2 text-sm text-red-200">{inboxError}</p>}
-          {inboxLoading && !chatTickets.length ? <EmptyState label="Loading support inbox…" /> : null}
-          {!inboxLoading && !chatTickets.length && !inboxError ? <EmptyState label="No human support chats found." /> : null}
-          {chatTickets.length > 0 && <ul className="max-h-[560px] space-y-2 overflow-y-auto">
-            {chatTickets.map((ticket) => <li key={ticket.ticketNumber}>
-              <button
-                type="button"
-                onClick={() => { setSelectedTicketNumber(ticket.ticketNumber || ''); setConversation(null); setConversationError(''); setActionError(''); }}
-                className={`w-full rounded-xl border p-3 text-left ${selectedTicketNumber === ticket.ticketNumber ? 'border-emerald-400 bg-slate-800' : 'border-slate-700 bg-slate-950 hover:bg-slate-800'}`}
-              >
-                <span className="flex items-center justify-between gap-2 text-sm font-bold text-white"><span>{ticket.ticketNumber}</span><span>{ticket.status || 'OPEN'}</span></span>
-                <span className="mt-1 block text-xs text-slate-300">{ticket.subject || 'Support question'}</span>
-                <span className="mt-1 block line-clamp-2 text-xs text-slate-400">{ticket.lastMessage || ''}</span>
-                <span className="mt-1 block text-[11px] text-slate-500">{formatSupportChatTime(ticket.lastMessageAt || ticket.createdAt)}</span>
-              </button>
-            </li>)}
-          </ul>}
-        </div>
+          <p className="mt-2 text-xs text-slate-400">{presenceLive ? 'You are visible to eFruitMandi visitors. Live status expires if this page stops checking in.' : 'Your name and profile image appear in the public queue only while you are live.'} Queue positions follow the time representatives came online.</p>
+          {presenceError && <p role="alert" className="mt-3 rounded-lg bg-red-950 px-3 py-2 text-sm text-red-200">{presenceError}</p>}
+          <div className="mt-4">
+            <div className="mb-2 flex items-center justify-between gap-2"><h3 className="text-sm font-extrabold text-white">Live representative queue</h3><span className="rounded-full bg-emerald-950 px-2.5 py-1 text-xs font-bold text-emerald-300">{liveQueueError ? 'Unavailable' : `${liveAgents.length} live`}</span></div>
+            {liveAgents.length ? <ol className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+              {liveAgents.map((agent) => <li key={agent.id} className="flex min-w-0 items-center gap-3 rounded-xl border border-slate-700 bg-slate-950 p-3">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-950 text-xs font-extrabold text-emerald-300">{agent.position}</span>
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-slate-800 text-sm font-extrabold text-emerald-200">{agent.profileImage ? <img src={agent.profileImage} alt={`${agent.name} profile`} className="h-full w-full object-cover" /> : String(agent.name || 'S').split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase()}</span>
+                <span className="min-w-0 flex-1 truncate text-sm font-bold text-white">{agent.name}</span>
+                <span className="shrink-0 text-[10px] font-extrabold uppercase text-emerald-300">Live</span>
+              </li>)}
+            </ol> : <EmptyState label={liveQueueError || 'No representatives are live. Turn on your availability to appear here.'} />}
+          </div>
+        </section>
+        {chatError && <p role="alert" className="rounded-lg bg-red-950 p-3 text-sm text-red-200">{chatError}</p>}
+        <section className="grid min-h-[440px] gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-3 xl:grid-cols-[320px_minmax(0,1fr)]" aria-label={`${activeLabel} inbox`}>
+          <aside className="min-w-0 rounded-xl border border-slate-700 bg-slate-950 p-3">
+            <div className="mb-3 flex items-center justify-between gap-2"><h3 className="font-extrabold text-white">{activeLabel}</h3><span className="text-xs text-slate-400">{displayedChatTickets.length} chats</span></div>
+            {chatLoading && !displayedChatTickets.length ? <EmptyState label="Loading chat inbox…" /> : displayedChatTickets.length ? <ul className="max-h-[540px] space-y-2 overflow-y-auto">
+              {displayedChatTickets.map((ticket) => <li key={ticket.ticketNumber}>
+                <button type="button" onClick={() => { setSelectedTicketNumber(ticket.ticketNumber || ''); setConversation(null); setConversationError(''); }} className={`w-full rounded-xl border p-3 text-left transition ${selectedTicketNumber === ticket.ticketNumber ? 'border-emerald-400 bg-slate-800' : 'border-slate-700 bg-slate-900 hover:border-slate-500'}`}>
+                  <span className="flex items-center justify-between gap-2"><span className="truncate text-xs font-extrabold text-emerald-300">{ticket.ticketNumber}</span><span className="shrink-0 rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-300">{String(ticket.status || 'OPEN').replace(/_/g, ' ')}</span></span>
+                  <span className="mt-1 block line-clamp-2 text-sm font-bold text-white">{ticket.lastMessage || ticket.subject || 'Support question'}</span>
+                  <span className="mt-2 flex items-center gap-2 text-[11px] text-slate-400">{ticket.humanSupportRequested === false ? 'AI assistant transcript' : <>{ticket.assignedAgent?.profileImage && <img src={ticket.assignedAgent.profileImage} alt="" className="h-5 w-5 rounded-full object-cover" />}{ticket.assignedAgent ? `Assigned to ${ticket.assignedAgent.name}` : 'Waiting for representative'}</>}<span className="ml-auto">{formatAdminDate(ticket.lastMessageAt || ticket.createdAt)}</span></span>
+                </button>
+              </li>)}
+            </ul> : <EmptyState label={`No ${activeLabel.toLowerCase()} found.`} />}
+          </aside>
+          <div className="flex min-w-0 flex-col rounded-xl border border-slate-700 bg-slate-950 p-3">
+            {!selectedTicketNumber ? <EmptyState label="Choose a chat from the inbox." /> : <>
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800 pb-3">
+                <div className="min-w-0"><h3 className="truncate font-extrabold text-white">{conversation?.ticketNumber || selectedTicketNumber}</h3><p className="mt-1 break-words text-sm text-slate-300">{conversation?.subject || selectedTicket?.subject || 'eFruitMandi support chat'}</p>{selectedTicket?.assignedAgent && <p className="mt-1 text-xs text-slate-400">Assigned to {selectedTicket.assignedAgent.name}</p>}{(selectedTicket?.contactName || selectedTicket?.contactEmail || selectedTicket?.contactPhone) && <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-300">{selectedTicket.contactName && <span>Name: {selectedTicket.contactName}</span>}{selectedTicket.contactEmail && <a className="underline decoration-slate-500 underline-offset-2 hover:text-emerald-300" href={`mailto:${selectedTicket.contactEmail}`}>Email: {selectedTicket.contactEmail}</a>}{selectedTicket.contactPhone && <a className="underline decoration-slate-500 underline-offset-2 hover:text-emerald-300" href={`tel:${selectedTicket.contactPhone.replace(/[^+\d]/g, '')}`}>Phone: {selectedTicket.contactPhone}</a>}</p>}</div>
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-300">Status
+                  <select value={selectedChatStatus} disabled={!conversation || statusSaving || permanentlyClosed} title={permanentlyClosed ? 'Closed chats cannot be reopened.' : undefined} onChange={(event) => changeChatStatus(event.target.value)} className="rounded-lg border border-slate-600 bg-slate-900 px-2 py-1.5 text-sm text-white">
+                    {(permanentlyClosed ? ['CLOSED'] : ['OPEN', 'IN_PROGRESS', 'WAITING_ON_USER', 'RESOLVED', 'CLOSED', 'CANCELLED']).map((status) => <option key={status} value={status}>{status.replace(/_/g, ' ')}</option>)}
+                  </select>
+                </label>
+              </div>
+              {conversationError && <p role="alert" className="mt-3 rounded-lg bg-red-950 p-2 text-sm text-red-200">{conversationError}</p>}
+              <div className="mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto" aria-live="polite">
+                {!conversation && !conversationError && <EmptyState label="Loading conversation…" />}
+                {conversation?.messages.map((entry, index) => <article key={`${entry.createdAt || 'message'}-${index}`} className={`rounded-xl p-3 ${entry.author === 'SUPPORT' ? 'ml-auto max-w-[92%] bg-emerald-950/60' : 'max-w-[92%] bg-slate-900'}`}>
+                  <div className="flex justify-between gap-3 text-xs font-bold text-slate-300"><span>{entry.author === 'SUPPORT' ? 'You · Support' : entry.author === 'ASSISTANT' ? 'eFruitMandi Assistant' : 'Visitor'}</span><time>{formatAdminDate(entry.createdAt)}</time></div>
+                  <p className="mt-2 whitespace-pre-wrap break-words text-sm text-white">{entry.message}</p>
+                </article>)}
+              </div>
+              {conversation?.humanSupportRequested === false ? <p className="mt-3 text-sm text-slate-400">This AI transcript is saved. A representative can reply after the visitor requests human support.</p> : conversationClosed ? <p className="mt-3 text-sm text-slate-400">{permanentlyClosed ? 'This chat is closed and cannot be reopened.' : 'Reopen this chat status before replying.'}</p> : <form onSubmit={sendChatReply} className="mt-3 flex flex-col gap-2 sm:flex-row">
+                <textarea value={replyDraft} onChange={(event) => setReplyDraft(event.target.value)} rows={3} maxLength={2000} placeholder="Reply to the visitor" className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 p-3 text-sm text-white placeholder:text-slate-500" />
+                <button type="submit" disabled={!replyDraft.trim() || replySaving || !conversation} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{replySaving ? 'Sending…' : 'Send reply'}</button>
+              </form>}
+              <p className="mt-2 text-[11px] text-slate-500">Inbox and messages refresh about every 15 seconds.</p>
+            </>}
+          </div>
+        </section>
+      </section>
+    );
+  }
 
-        <div className="min-w-0 rounded-xl border border-slate-700 bg-slate-950 p-4">
-          {!selectedTicketNumber ? <EmptyState label="Choose a conversation from the inbox." /> : <>
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800 pb-3">
-              <div><h3 className="font-extrabold text-white">{conversation?.ticketNumber || selectedTicketNumber}</h3><p className="mt-1 text-sm text-slate-300">{conversation?.subject || selectedTicket?.subject}</p></div>
-              <label className="flex items-center gap-2 text-xs font-semibold text-slate-300">Status
-                <select value={conversation?.status || selectedTicket?.status || 'OPEN'} disabled={!conversation || savingStatus} onChange={changeTicketStatus} className="rounded-lg border border-slate-600 bg-slate-900 px-2 py-1 text-sm text-white">
-                  {['OPEN', 'IN_PROGRESS', 'WAITING_ON_USER', 'RESOLVED', 'CLOSED', 'CANCELLED'].map((status) => <option key={status} value={status}>{status.replace(/_/g, ' ')}</option>)}
-                </select>
-              </label>
-            </div>
-            {conversationError && <p role="alert" className="mt-3 rounded-lg bg-red-950 p-2 text-sm text-red-200">{conversationError}</p>}
-            <div className="mt-3 max-h-[420px] space-y-3 overflow-y-auto" aria-live="polite">
-              {conversation?.messages?.map((entry, index) => <article key={`${entry.createdAt || 'message'}-${index}`} className={`rounded-xl p-3 ${entry.author === 'SUPPORT' ? 'bg-emerald-950/60' : 'bg-slate-900'}`}>
-                <div className="flex justify-between gap-3 text-xs font-bold text-slate-300"><span>{entry.author === 'SUPPORT' ? 'Staff reply' : 'Incoming message'}</span><time>{formatSupportChatTime(entry.createdAt)}</time></div>
-                <p className="mt-2 whitespace-pre-wrap break-words text-sm text-white">{entry.message}</p>
-              </article>)}
-              {conversation && !conversation.messages.length && <EmptyState label="No conversation messages are available." />}
-            </div>
-            <p className="mt-3 text-xs text-slate-400">Conversation updates refresh about every 15 seconds. Replies are not pushed in real time.</p>
-            {actionError && <p role="alert" className="mt-3 rounded-lg bg-red-950 p-2 text-sm text-red-200">{actionError}</p>}
-            {conversationIsClosed ? <p className="mt-3 text-sm text-slate-400">Reopen the ticket status before replying.</p> : <form onSubmit={sendStaffReply} className="mt-3 flex flex-col gap-2 sm:flex-row">
-              <textarea value={replyDraft} onChange={(event) => setReplyDraft(event.target.value)} rows={3} maxLength={2000} placeholder="Write a staff reply" className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 p-3 text-sm text-white placeholder:text-slate-500" />
-              <button type="submit" disabled={!replyDraft.trim() || savingReply || !conversation} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{savingReply ? 'Sending…' : 'Send reply'}</button>
-            </form>}
-          </>}
-        </div>
-      </section>}
-    </>
+  return (
+    <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900 p-4">
+      <div><h2 className="text-lg font-extrabold text-white">{activeLabel}</h2><p className="mt-1 text-sm text-slate-400">Review and resolve eFruitMandi support cases.</p></div>
+      {rows.length ? <ErpMiniTable title={activeLabel} rows={rows.slice(0, 100)} /> : <EmptyState label={`No ${activeLabel.toLowerCase()} found.`} />}
+    </section>
   );
 }
-
 function EfruitAnalyticsPanel({ dashboard }: { dashboard: AdminErpDashboard | null }) {
   const topFruits = dashboard?.topFruits || [];
   const topBuyers = dashboard?.topBuyers || [];
@@ -6984,6 +7668,8 @@ function AdminInput({
   placeholder,
   type = 'text',
   disabled = false,
+  required = false,
+  maxLength,
 }: {
   label: string;
   value: string;
@@ -6991,6 +7677,8 @@ function AdminInput({
   placeholder: string;
   type?: string;
   disabled?: boolean;
+  required?: boolean;
+  maxLength?: number;
 }) {
   return (
     <label className="block text-sm font-bold text-slate-300">
@@ -7000,6 +7688,8 @@ function AdminInput({
         type={type}
         disabled={disabled}
         readOnly={disabled}
+        required={required}
+        maxLength={maxLength}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         className={`mt-2 h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 outline-none placeholder:text-slate-600 ${disabled ? 'text-slate-400' : 'text-white focus:border-emerald-400'}`}
@@ -9416,13 +10106,13 @@ function getTabFromPath(pathname: string): AdminTab {
   return matchedRoute?.[0] || 'dashboard';
 }
 
-function getDefaultTabForPlatform(platform: AdminPlatform, role: AdminRole): AdminTab {
+function getDefaultTabForPlatform(platform: AdminPlatform, role: AdminRole, adminClass?: AdminClass): AdminTab {
   const defaultTabs: Record<AdminPlatform, AdminTab> = {
     main: 'dashboard',
     orchard: 'inventory',
     orchardAi: 'orchardAiDashboard',
     efruitmandi: 'efruitDashboard',
-    userManagement: 'staffUsers',
+    userManagement: 'adminUsers',
     notifications: 'notifications',
     businessMail: 'businessMail',
     system: 'systemSettings',
@@ -9431,13 +10121,13 @@ function getDefaultTabForPlatform(platform: AdminPlatform, role: AdminRole): Adm
   };
 
   const platformDefault = defaultTabs[platform];
-  if (canAccessAdminTab(role, platformDefault)) return platformDefault;
+  if (canAccessAdminTab(role, platformDefault, adminClass)) return platformDefault;
 
   const firstAllowedPlatformTab = platformTabs[platform]
     ?.map((tab) => tab.id)
-    .find((tab) => canAccessAdminTab(role, tab));
+    .find((tab) => canAccessAdminTab(role, tab, adminClass));
 
-  return firstAllowedPlatformTab || getDefaultAdminTab(role);
+  return firstAllowedPlatformTab || getDefaultAdminTab(role, adminClass);
 }
 
 function normalizeProductStatusInput(status: string) {

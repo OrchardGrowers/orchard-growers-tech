@@ -563,6 +563,8 @@ io.on("connection", (socket) => {
 
 // ================= DEAL TIMER =================
 setInterval(async () => {
+  if (!dbConnected) return;
+
   try {
     const auctions = await Auction.find({
       status: { $in: ["SCHEDULED", "ACTIVE"] },
@@ -711,8 +713,9 @@ process.on("uncaughtException", (error) => {
 
 // ================= START SERVER =================
 const PORT = process.env.PORT || 5000;
+const HOST = process.env.HOST || "0.0.0.0";
 
-server.listen(PORT, "0.0.0.0", () => {
+server.listen(PORT, HOST, () => {
   const dbStatus = dbConnected ? "✅ DB Connected" : "⚠️  DB Offline";
   console.log(`Server running on port ${PORT} | ${dbStatus}`);
   void databaseInitialization.then((connected) => {

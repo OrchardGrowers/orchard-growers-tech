@@ -102,6 +102,7 @@ const ROLE_INTERNAL_CLASS = {
 };
 
 const normalizeEmail = (email = "") => email.trim().toLowerCase();
+const normalizeEmployeeId = (employeeId = "") => String(employeeId || "").trim().toUpperCase();
 const normalizeKycStatus = (status = "") => {
   const normalized = String(status || "").trim().toUpperCase();
   if (normalized === "SUBMITTED") return "PENDING";
@@ -319,6 +320,10 @@ const safeAdmin = (admin) => ({
   id: admin._id,
   _id: admin._id,
   name: admin.name,
+  accountType: getInternalAccountType(admin),
+  designation: admin.designation || "",
+  employeeId: admin.employeeId || "",
+  profileImage: admin.profileImage || "",
   email: admin.email,
   phone: admin.phone || "",
   role: admin.role,
@@ -351,6 +356,22 @@ const getInternalAdminClass = (admin = {}) => {
   if (CLASS_III_ADMIN_EMAILS.includes(email)) return "CLASS_III";
   return ROLE_INTERNAL_CLASS[safeAdmin.role] || "";
 };
+const getInternalAccountType = (admin = {}) => {
+  if (admin?.role === "EMPLOYEE") return "EMPLOYEE";
+  const storedType = String(admin?.accountType || "").trim().toUpperCase();
+  if (storedType === "EMPLOYEE" || storedType === "ADMIN") return storedType;
+
+  const email = normalizeEmail(admin?.email);
+  if (
+    admin?.role === "ADMIN" ||
+    admin?.role === "SUPER_ADMIN" ||
+    CLASS_I_ADMIN_EMAILS.includes(email) ||
+    CLASS_II_ADMIN_EMAILS.includes(email) ||
+    CLASS_III_ADMIN_EMAILS.includes(email)
+  ) return "ADMIN";
+
+  return "EMPLOYEE";
+};
 const isEligibleInternalAdmin = (admin) =>
   Boolean(
     admin &&
@@ -358,11 +379,40 @@ const isEligibleInternalAdmin = (admin) =>
       ADMIN_ROLES.includes(admin.role) &&
       INTERNAL_ADMIN_CLASSES.has(getInternalAdminClass(admin))
   );
-const canManageAdminClass = (currentAdmin, targetClass) => {
+const isClassAdmin = (admin) => Boolean(
+  admin &&
+    getInternalAccountType(admin) === "ADMIN" &&
+    ADMIN_ROLES.includes(admin.role) &&
+    INTERNAL_ADMIN_CLASSES.has(getInternalAdminClass(admin))
+);
+const canAssignAdminClass = (currentAdmin, targetClass) => {
+  if (!isClassAdmin(currentAdmin)) return false;
   const currentClass = getInternalAdminClass(currentAdmin);
-  if (currentClass === "CLASS_I") return ["CLASS_II", "CLASS_III"].includes(targetClass);
-  if (currentClass === "CLASS_II") return targetClass === "CLASS_III" && Boolean(currentAdmin?.canManageClassIII);
+  if (currentClass === "CLASS_I") return INTERNAL_ADMIN_CLASSES.has(targetClass);
+  if (currentClass === "CLASS_II") return targetClass === "CLASS_III";
+  if (currentClass === "CLASS_III") return targetClass === "CLASS_III";
   return false;
+};
+const canAssignAdminAccount = (currentAdmin, targetClass, targetAccountType) =>
+  isClassAdmin(currentAdmin) && (targetAccountType === "EMPLOYEE" || canAssignAdminClass(currentAdmin, targetClass));
+const canManageAdminAccount = (currentAdmin, targetClass, targetAccountType) => {
+  if (!isClassAdmin(currentAdmin)) return false;
+  if (targetAccountType === "EMPLOYEE") return true;
+  const currentClass = getInternalAdminClass(currentAdmin);
+  if (currentClass === "CLASS_I") return INTERNAL_ADMIN_CLASSES.has(targetClass);
+  if (currentClass === "CLASS_II") return targetClass === "CLASS_III";
+  return false;
+};
+const isClassIAdmin = (admin) => isClassAdmin(admin) && getInternalAdminClass(admin) === "CLASS_I";
+const isSelfAdminAccount = (currentAdmin, targetAdmin) =>
+  String(currentAdmin?._id || currentAdmin?.id || "") === String(targetAdmin?._id || targetAdmin?.id || "");
+const canRestoreAdminAccess = (currentAdmin, targetAdmin) => {
+  if (!isClassAdmin(currentAdmin)) return false;
+  const currentClass = getInternalAdminClass(currentAdmin);
+  const targetClass = getInternalAdminClass(targetAdmin);
+  if (currentClass === "CLASS_I") return true;
+  if (getInternalAccountType(targetAdmin) === "EMPLOYEE") return currentClass === "CLASS_II" || currentClass === "CLASS_III";
+  return currentClass === "CLASS_II" && targetClass === "CLASS_III";
 };
 const appendAdminAudit = (admin, action, by, from = {}, to = {}, note = "") => {
   admin.auditLogs = admin.auditLogs || [];
@@ -887,36 +937,36 @@ const requireAdmin = (req, res) => {
   return req.user;
 };
 
-const requireSuperAdmin = (req, res) => {
-  const admin = requireAdmin(req, res);
-  if (!admin) return null;
-
-  if (admin.role !== "SUPER_ADMIN") {
-    res.status(403).json({ msg: "Super admin access required" });
-    return null;
-  }
-
-  return admin;
-};
-
 export const signupAdmin = async (req, res) => {
   const email = normalizeEmail(req.body.email);
   const name = String(req.body.name || "").trim();
+  const designation = String(req.body.designation || "").trim();
+  const employeeId = normalizeEmployeeId(req.body.employeeId);
   const { password, confirmPassword } = req.body;
 
   if (!email || !isValidEmail(email)) {
     return res.status(400).json({ msg: "Valid admin email is required" });
   }
 
-  const existingAdminForEligibility = await Admin.findOne({ email }).select("_id status role adminClass password hasPassword mustSetPassword firstLoginCompleted");
-  if (!existingAdminForEligibility) {
+  if (name.length < 2 || name.length > 100) {
+    return res.status(400).json({ msg: "Name must be between 2 and 100 characters" });
+  }
+  if (designation.length < 2 || designation.length > 100) {
+    return res.status(400).json({ msg: "Designation must be between 2 and 100 characters" });
+  }
+  if (!/^[A-Z0-9][A-Z0-9./_-]{2,63}$/.test(employeeId)) {
+    return res.status(400).json({ msg: "Enter a valid Employee ID" });
+  }
+
+  const existingAdminForEligibility = await Admin.findOne({ email }).select("_id email employeeId status role adminClass password hasPassword mustSetPassword firstLoginCompleted");
+  if (!existingAdminForEligibility || normalizeEmployeeId(existingAdminForEligibility.employeeId) !== employeeId) {
     logAdminOtpDebug("signup blocked", {
       emailNormalized: email,
       email: maskAdminEmail(email),
-      reason: "admin_not_found",
-      found: false,
+      reason: existingAdminForEligibility ? "employee_id_mismatch" : "admin_not_found",
+      found: Boolean(existingAdminForEligibility),
     });
-    return res.status(403).json({ msg: ADMIN_NOT_APPROVED_MESSAGE });
+    return res.status(403).json({ msg: "Email and Employee ID do not match an approved employee record." });
   }
 
   if (existingAdminForEligibility && !isEligibleInternalAdmin(existingAdminForEligibility)) {
@@ -926,7 +976,7 @@ export const signupAdmin = async (req, res) => {
   const passwordError = validateAdminPassword(password);
   if (passwordError) return res.status(400).json({ msg: passwordError });
 
-  if (confirmPassword && password !== confirmPassword) {
+  if (!confirmPassword || password !== confirmPassword) {
     return res.status(400).json({ msg: "Passwords do not match" });
   }
 
@@ -945,11 +995,14 @@ export const signupAdmin = async (req, res) => {
 
   const isNewAdmin = !existingAdmin;
   const admin = existingAdmin || new Admin({ email });
-  admin.name = name || admin.name || getDefaultAdminName(email);
+  admin.name = name;
+  admin.designation = designation;
+  admin.employeeId = employeeId;
   admin.email = email;
   admin.password = await bcrypt.hash(password, 10);
   admin.role = isNewAdmin ? getSignupRole(email) : admin.role || getSignupRole(email);
   admin.adminClass = getInternalAdminClass(admin) || "CLASS_III";
+  admin.accountType = getInternalAccountType(admin);
   admin.status = "ACTIVE";
   admin.hasPassword = true;
   admin.mustSetPassword = false;
@@ -966,6 +1019,36 @@ export const signupAdmin = async (req, res) => {
     role: admin.role,
     admin: safeAdmin(admin),
   });
+};
+
+export const updateOwnAdminProfile = async (req, res) => {
+  const admin = await Admin.findById(req.user.id);
+  if (!admin || admin.status !== "ACTIVE") {
+    return res.status(403).json({ msg: "Admin account is not active" });
+  }
+
+  const name = String(req.body.name || "").trim();
+  const designation = String(req.body.designation || "").trim();
+  if (name.length < 2 || name.length > 100) {
+    return res.status(400).json({ msg: "Name must be between 2 and 100 characters" });
+  }
+  if (designation.length < 2 || designation.length > 100) {
+    return res.status(400).json({ msg: "Designation must be between 2 and 100 characters" });
+  }
+
+  admin.name = name;
+  admin.designation = designation;
+  if (req.file) {
+    const uploadedImage = await uploadBufferToCloudinary(req.file, {
+      folder: "orchard-growers/admin-profiles",
+      resourceType: "image",
+    });
+    admin.profileImage = uploadedImage?.secure_url || uploadedImage?.url || admin.profileImage || "";
+  }
+
+  await admin.save();
+  res.set("Cache-Control", "no-store");
+  return res.json({ admin: safeAdmin(admin), msg: "Profile updated." });
 };
 
 export const loginAdmin = async (req, res) => {
@@ -1291,11 +1374,9 @@ export const getAdminAnalytics = async (req, res) => {
 export const listAdmins = async (req, res) => {
   const currentAdmin = req.admin || requireAdmin(req, res);
   if (!currentAdmin) return;
+  if (!isClassAdmin(currentAdmin)) return res.status(403).json({ msg: "Admin user management access required" });
 
-  const currentClass = getInternalAdminClass(currentAdmin);
-  if (currentClass === "CLASS_III") return res.json([]);
-  const filter = currentClass === "CLASS_II" && currentAdmin.canManageClassIII ? { adminClass: "CLASS_III" } : {};
-  const admins = await Admin.find(filter)
+  const admins = await Admin.find({})
     .select(ADMIN_SELECT)
     .populate("createdBy approvedBy rejectedBy suspendedBy classChangedBy resetPasswordBy", "name email role adminClass")
     .sort({ role: -1, createdAt: -1 });
@@ -1306,35 +1387,65 @@ export const createAdmin = async (req, res) => {
   const currentAdmin = req.admin || requireAdmin(req, res);
   if (!currentAdmin) return;
 
-  const { name, phone } = req.body;
+  const name = String(req.body.name || "").trim();
+  const designation = String(req.body.designation || "").trim();
+  const employeeId = normalizeEmployeeId(req.body.employeeId);
+  const phone = String(req.body.phone || "").trim();
   const email = normalizeEmail(req.body.email);
   const role = req.body.role || "EMPLOYEE";
+  const requestedAccountType = String(req.body.accountType || "").trim().toUpperCase();
+  const accountType = ["ADMIN", "EMPLOYEE"].includes(requestedAccountType)
+    ? requestedAccountType
+    : role === "EMPLOYEE" ? "EMPLOYEE" : "ADMIN";
   const adminClass = normalizeInternalAdminClass(req.body.adminClass) || ROLE_INTERNAL_CLASS[role] || "CLASS_III";
   const status = String(req.body.status || "PENDING").trim().toUpperCase();
 
-  if (!email || !ADMIN_ROLES.includes(role) || !INTERNAL_ADMIN_CLASSES.has(adminClass)) {
+  if (!email || !isValidEmail(email) || !ADMIN_ROLES.includes(role) || !INTERNAL_ADMIN_CLASSES.has(adminClass)) {
     return res.status(400).json({ msg: "Valid email, role, and admin class are required" });
   }
+  if ((accountType === "ADMIN" && role === "EMPLOYEE") || (accountType === "EMPLOYEE" && ["ADMIN", "SUPER_ADMIN"].includes(role))) {
+    return res.status(400).json({ msg: "Account category and role are inconsistent" });
+  }
 
-  if (role === "SUPER_ADMIN" || adminClass === "CLASS_I") {
-    return res.status(403).json({ msg: "Class I admins must be seeded or managed outside public creation" });
+  if (name.length < 2 || name.length > 100) {
+    return res.status(400).json({ msg: "Name must be between 2 and 100 characters" });
+  }
+  if (designation.length < 2 || designation.length > 100) {
+    return res.status(400).json({ msg: "Designation must be between 2 and 100 characters" });
+  }
+  if (!/^[A-Z0-9][A-Z0-9./_-]{2,63}$/.test(employeeId)) {
+    return res.status(400).json({ msg: "Enter a valid Employee ID" });
+  }
+
+  if (role === "SUPER_ADMIN" || (accountType === "ADMIN" && adminClass === "CLASS_I" && !isClassIAdmin(currentAdmin))) {
+    return res.status(403).json({ msg: "Only a Class I Admin can assign a Class I Admin account" });
   }
 
   if (!["PENDING", "ACTIVE"].includes(status)) {
     return res.status(400).json({ msg: "Status must be PENDING or ACTIVE" });
   }
 
-  if (!canManageAdminClass(currentAdmin, adminClass)) {
-    return res.status(403).json({ msg: "You do not have permission to create this admin class" });
+  if (status === "ACTIVE" && !isClassIAdmin(currentAdmin)) {
+    return res.status(403).json({ msg: "Only Class I Admins can approve or activate accounts" });
   }
 
-  const existing = await Admin.findOne({ email });
-  if (existing) return res.status(400).json({ msg: "Admin already exists" });
+  if (!canAssignAdminAccount(currentAdmin, adminClass, accountType)) {
+    return res.status(403).json({ msg: "You do not have permission to create this account" });
+  }
+
+  const existing = await Admin.findOne({ $or: [{ email }, { employeeId }] });
+  if (existing) {
+    if (normalizeEmail(existing.email) === email) return res.status(400).json({ msg: "Admin already exists" });
+    return res.status(400).json({ msg: "Employee ID is already assigned to another account" });
+  }
 
   const admin = await Admin.create({
-    name: name || ROLE_LABELS[role],
+    name,
+    designation,
+    employeeId,
     email,
-    phone: String(phone || "").trim(),
+    phone,
+    accountType,
     role,
     adminClass,
     status,
@@ -1362,7 +1473,6 @@ export const updateAdmin = async (req, res) => {
   if (typeof phone === "string") updates.phone = phone.trim();
   if (role && ADMIN_ROLES.includes(role) && role !== "SUPER_ADMIN") {
     updates.role = role;
-    updates.adminClass = ROLE_INTERNAL_CLASS[role] || "CLASS_III";
   }
   if (password) {
     updates.password = await bcrypt.hash(password, 10);
@@ -1373,8 +1483,12 @@ export const updateAdmin = async (req, res) => {
 
   const existing = await Admin.findById(req.params.id);
   if (!existing) return res.status(404).json({ msg: "Admin not found" });
-  if (!canManageAdminClass(currentAdmin, getInternalAdminClass(existing))) {
-    return res.status(403).json({ msg: "You do not have permission to update this admin" });
+  if (isSelfAdminAccount(currentAdmin, existing)) return res.status(403).json({ msg: "Use your profile settings to update your own account" });
+  if (existing.role === "SUPER_ADMIN" && !isClassIAdmin(currentAdmin)) return res.status(403).json({ msg: "Only Class I Admins can update a Super Admin account" });
+  const targetClass = updates.adminClass || getInternalAdminClass(existing);
+  const targetAccountType = getInternalAccountType(existing);
+  if (!canManageAdminAccount(currentAdmin, getInternalAdminClass(existing), targetAccountType) || !canManageAdminAccount(currentAdmin, targetClass, targetAccountType)) {
+    return res.status(403).json({ msg: "You do not have permission to update this account" });
   }
   Object.assign(existing, updates);
   appendAdminAudit(existing, "UPDATE_ADMIN", currentAdmin, {}, updates);
@@ -1391,16 +1505,29 @@ export const terminateAdmin = async (req, res) => {
 
   const admin = await Admin.findById(req.params.id);
   if (!admin) return res.status(404).json({ msg: "Admin not found" });
-  if (admin.role === "SUPER_ADMIN") {
-    return res.status(403).json({ msg: "Super Admin cannot be terminated here" });
+  if (isSelfAdminAccount(currentAdmin, admin)) return res.status(403).json({ msg: "You cannot change your own account status here" });
+  if (admin.role === "SUPER_ADMIN" && !isClassIAdmin(currentAdmin)) {
+    return res.status(403).json({ msg: "Only Class I Admins can change a Super Admin account" });
   }
-  if (!canManageAdminClass(currentAdmin, getInternalAdminClass(admin))) {
-    return res.status(403).json({ msg: "You do not have permission to change this admin status" });
-  }
-
   const requestedStatus = String(req.body.status || "TERMINATED").toUpperCase();
   if (!ADMIN_STATUSES.includes(requestedStatus)) {
     return res.status(400).json({ msg: "Invalid admin status" });
+  }
+  if (!canManageAdminAccount(currentAdmin, getInternalAdminClass(admin), getInternalAccountType(admin))) {
+    return res.status(403).json({ msg: "You do not have permission to change this account status" });
+  }
+  const isApproveRoute = String(req.route?.path || "").endsWith("/approve");
+  if (requestedStatus === "REJECTED" && !isClassIAdmin(currentAdmin)) {
+    return res.status(403).json({ msg: "Only Class I Admins can reject accounts" });
+  }
+  if (requestedStatus === "ACTIVE") {
+    const stillNeedsApproval = ["PENDING", "REJECTED"].includes(String(admin.status || "").toUpperCase());
+    if ((isApproveRoute || stillNeedsApproval) && !isClassIAdmin(currentAdmin)) {
+      return res.status(403).json({ msg: "Only Class I Admins can approve new accounts" });
+    }
+    if (!stillNeedsApproval && admin.status !== "ACTIVE" && !canRestoreAdminAccess(currentAdmin, admin)) {
+      return res.status(403).json({ msg: "Only a higher admin class can restore this account" });
+    }
   }
 
   const previousStatus = admin.status;
@@ -1428,12 +1555,17 @@ export const terminateAdmin = async (req, res) => {
 };
 
 export const deleteAdmin = async (req, res) => {
-  if (!requireSuperAdmin(req, res)) return;
+  const currentAdmin = req.admin || requireAdmin(req, res);
+  if (!currentAdmin) return;
+  if (!isClassIAdmin(currentAdmin)) return res.status(403).json({ msg: "Only Class I Admins can delete approved profiles" });
 
   const admin = await Admin.findById(req.params.id);
   if (!admin) return res.status(404).json({ msg: "Admin not found" });
-  if (admin.role === "SUPER_ADMIN") {
-    return res.status(403).json({ msg: "Super Admin cannot be deleted here" });
+  if (String(admin._id) === String(currentAdmin._id || currentAdmin.id)) {
+    return res.status(400).json({ msg: "You cannot delete your own account" });
+  }
+  if (admin.status !== "ACTIVE") {
+    return res.status(400).json({ msg: "Only approved active profiles can be deleted" });
   }
 
   await admin.deleteOne();
@@ -1468,15 +1600,13 @@ export const changeAdminClass = async (req, res) => {
   if (!INTERNAL_ADMIN_CLASSES.has(adminClass)) {
     return res.status(400).json({ msg: "Invalid admin class" });
   }
-  if (!canManageAdminClass(currentAdmin, adminClass)) {
-    return res.status(403).json({ msg: "You do not have permission to assign this admin class" });
-  }
-
   const admin = await Admin.findById(req.params.id);
   if (!admin) return res.status(404).json({ msg: "Admin not found" });
-  if (admin.role === "SUPER_ADMIN") return res.status(403).json({ msg: "Super Admin class cannot be changed here" });
-  if (!canManageAdminClass(currentAdmin, getInternalAdminClass(admin))) {
-    return res.status(403).json({ msg: "You do not have permission to change this admin" });
+  if (isSelfAdminAccount(currentAdmin, admin)) return res.status(403).json({ msg: "You cannot change your own account class" });
+  if (admin.role === "SUPER_ADMIN" && !isClassIAdmin(currentAdmin)) return res.status(403).json({ msg: "Only Class I Admins can change a Super Admin class" });
+  const targetAccountType = getInternalAccountType(admin);
+  if (!canManageAdminAccount(currentAdmin, getInternalAdminClass(admin), targetAccountType) || !canManageAdminAccount(currentAdmin, adminClass, targetAccountType)) {
+    return res.status(403).json({ msg: "You do not have permission to assign this account class" });
   }
 
   const previousClass = getInternalAdminClass(admin);
@@ -1494,9 +1624,10 @@ export const resetManagedAdminPassword = async (req, res) => {
 
   const admin = await Admin.findById(req.params.id);
   if (!admin) return res.status(404).json({ msg: "Admin not found" });
-  if (admin.role === "SUPER_ADMIN") return res.status(403).json({ msg: "Super Admin password cannot be reset here" });
-  if (!canManageAdminClass(currentAdmin, getInternalAdminClass(admin))) {
-    return res.status(403).json({ msg: "You do not have permission to reset this admin" });
+  if (isSelfAdminAccount(currentAdmin, admin)) return res.status(403).json({ msg: "Use your profile settings to manage your own password" });
+  if (admin.role === "SUPER_ADMIN" && !isClassIAdmin(currentAdmin)) return res.status(403).json({ msg: "Only Class I Admins can reset a Super Admin password" });
+  if (!canManageAdminAccount(currentAdmin, getInternalAdminClass(admin), getInternalAccountType(admin))) {
+    return res.status(403).json({ msg: "You do not have permission to reset this account" });
   }
 
   admin.password = undefined;
@@ -1604,8 +1735,8 @@ export const setUserStatusByAdmin = async (req, res) => {
 export const deleteUserByAdmin = async (req, res) => {
   const authenticatedAdmin = requireAdmin(req, res);
   if (!authenticatedAdmin) return;
-  if (normalizeEmail(req.admin?.email) !== "adminho@orchardgrowers.in") {
-    return res.status(403).json({ msg: "Profile deletion is restricted to the authorized head-office admin" });
+  if (!isClassIAdmin(req.admin || authenticatedAdmin)) {
+    return res.status(403).json({ msg: "Only Class I Admins can delete profiles" });
   }
   if (!mongoose.isValidObjectId(req.params.id)) {
     return res.status(400).json({ msg: "Invalid user id" });

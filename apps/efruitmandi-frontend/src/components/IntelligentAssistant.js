@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router-dom";
-import { API_BASE_URL } from "../services/api";
+import API, { API_BASE_URL } from "../services/api";
 import { business, staticPages } from "../data/staticPages";
 import {
   classifySearchIntent,
@@ -30,16 +30,39 @@ const welcome = {
 };
 const prompts = ["Account setup", "Find fruit lots", "Grower guidance", "Buyer checklist"];
 const SUPPORT_SESSION_KEY = "efruitmandiSupportConversation";
+const ASSISTANT_SESSION_KEY = "efruitmandiAssistantConversation";
 const AssistantContext = createContext(null);
 
 function readSupportConversation() {
   if (typeof window === "undefined") return null;
   try {
     const saved = JSON.parse(window.sessionStorage.getItem(SUPPORT_SESSION_KEY) || "null");
-    return typeof saved?.ticketNumber === "string" && typeof saved?.accessToken === "string" ? saved : null;
+    return typeof saved?.ticketNumber === "string" && (typeof saved?.accessToken === "string" || saved?.accountLinked === true) ? saved : null;
   } catch {
     return null;
   }
+}
+
+function readAssistantSession() {
+  if (typeof window === "undefined") return null;
+  try {
+    const saved = JSON.parse(window.sessionStorage.getItem(ASSISTANT_SESSION_KEY) || "null");
+    return typeof saved?.ticketNumber === "string" && (typeof saved?.accessToken === "string" || saved?.accountLinked === true)
+      ? { ...saved, restored: true }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function serializeAssistantAnswer(answer) {
+  const lines = [String(answer?.text || "")];
+  for (const step of answer?.steps || []) {
+    lines.push(`${step.title || "Step"}: ${step.details || ""}${step.linkLabel ? ` (${step.linkLabel}: ${step.path || ""})` : ""}`);
+  }
+  for (const item of answer?.items || []) lines.push(`${item.title || "Item"}: ${item.details || ""} (${item.path || ""})`);
+  if (answer?.source) lines.push(`Source: ${answer.source.label || "eFruitMandi"} (${answer.source.path || ""})`);
+  return lines.filter(Boolean).join("\n").slice(0, 5000);
 }
 
 function apiUrl(path) {
@@ -285,7 +308,7 @@ async function answerPublicRates(question, fruit) {
 async function answerQuestion(question) {
   if (isHumanSupportRequest(question)) {
     return {
-      text: "I can send a request to chat with an eFruitMandi support representative. Staff availability is not tracked, so a reply may not be immediate; messages will appear here when staff respond.",
+      text: "Choose a live eFruitMandi representative from the queue above, or start a support request if nobody is live. Replies will appear in this conversation.",
       supportQuestion: question,
       handoff: true,
     };
@@ -340,12 +363,23 @@ export default function IntelligentAssistant({ children }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState([welcome]);
+  const [liveAgents, setLiveAgents] = useState([]);
+  const [agentQueueState, setAgentQueueState] = useState("loading");
   const [supportConversation, setSupportConversation] = useState(readSupportConversation);
+  const [assistantSession, setAssistantSession] = useState(readAssistantSession);
+  const [accountSupportHistory, setAccountSupportHistory] = useState([]);
+  const [showSupportHistory, setShowSupportHistory] = useState(false);
+  const [supportHistoryLoading, setSupportHistoryLoading] = useState(false);
+  const [supportHistoryError, setSupportHistoryError] = useState("");
+  const [assistantHistoryError, setAssistantHistoryError] = useState("");
   const [supportThread, setSupportThread] = useState([]);
   const [supportStatus, setSupportStatus] = useState("");
+  const [supportAssignedAgent, setSupportAssignedAgent] = useState(null);
   const [supportThreadError, setSupportThreadError] = useState("");
-  const [supportDraft, setSupportDraft] = useState("");
   const [supportSending, setSupportSending] = useState(false);
+  const [assistantSending, setAssistantSending] = useState(false);
+  const [supportIntake, setSupportIntake] = useState(null);
+  const [supportIntakeSubmitting, setSupportIntakeSubmitting] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState("");
   const [voiceLanguage, setVoiceLanguage] = useState(() => {
@@ -359,13 +393,142 @@ export default function IntelligentAssistant({ children }) {
   const end = useRef(null);
   const nextMessageId = useRef(0);
   const supportRequests = useRef(new Set());
+  const assistantSessionRef = useRef(assistantSession);
+  const assistantSessionCreateRequest = useRef(null);
+  const assistantTurnLock = useRef(false);
   const voiceRecognition = useRef(null);
   const location = useLocation();
   const SpeechRecognition = typeof window === "undefined"
     ? null
     : window.SpeechRecognition || window.webkitSpeechRecognition;
 
+  useEffect(() => { assistantSessionRef.current = assistantSession; }, [assistantSession]);
+
+  const saveAssistantSession = (session) => {
+    assistantSessionRef.current = session;
+    setAssistantSession(session);
+    try {
+      if (session) {
+        const { restored, ...stored } = session;
+        window.sessionStorage.setItem(ASSISTANT_SESSION_KEY, JSON.stringify(stored));
+      } else window.sessionStorage.removeItem(ASSISTANT_SESSION_KEY);
+    } catch { /* The saved transcript remains on the server if tab storage is unavailable. */ }
+  };
+
+  const getSessionApiResult = async (session, action, body) => {
+    const encoded = encodeURIComponent(session.ticketNumber);
+    const hasAccountSession = session.accountLinked && Boolean(window.localStorage.getItem("accessToken"));
+    const accountPath = `/user/chatbot-support/history/${encoded}/${action}`;
+    const capabilityPath = `/user/chatbot-support/${encoded}/${action}`;
+    if (hasAccountSession) {
+      const response = await API.post(accountPath, body);
+      return response.data;
+    }
+    if (!session.accessToken) throw new Error("Sign in again to continue this saved chat.");
+    const response = await fetch(apiUrl(capabilityPath), {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json", Authorization: `SupportChat ${session.accessToken}` },
+      credentials: "omit",
+      cache: "no-store",
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000),
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(result?.msg || "Could not save this chat message.");
+    return result;
+  };
+
+  const ensureAssistantSession = async (question) => {
+    if (assistantSessionRef.current) return { session: assistantSessionRef.current, created: false };
+    if (assistantSessionCreateRequest.current) {
+      const pending = await assistantSessionCreateRequest.current;
+      return { session: pending.session, created: false };
+    }
+    const createRequest = (async () => {
+      const accessToken = window.localStorage.getItem("accessToken");
+      const headers = { Accept: "application/json", "Content-Type": "application/json" };
+      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+      const response = await fetch(apiUrl("/user/chatbot-support/session"), {
+        method: "POST", headers, credentials: "omit", cache: "no-store",
+        body: JSON.stringify({ question }), signal: AbortSignal.timeout(10000),
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result?.ticketNumber) throw new Error(result?.msg || "Could not save this chat history.");
+      const session = {
+        ticketNumber: result.ticketNumber,
+        accessToken: result.accessToken,
+        accountLinked: Boolean(result.accountLinked),
+        restored: false,
+      };
+      saveAssistantSession(session);
+      return { session, created: true };
+    })();
+    assistantSessionCreateRequest.current = createRequest;
+    try { return await createRequest; }
+    finally { assistantSessionCreateRequest.current = null; }
+  };
+
+  const loadSessionConversation = async (session) => {
+    const encoded = encodeURIComponent(session.ticketNumber);
+    if (session.accountLinked && window.localStorage.getItem("accessToken")) {
+      const response = await API.get(`/user/chatbot-support/history/${encoded}/conversation`);
+      return response.data;
+    }
+    if (!session.accessToken) throw new Error("Sign in to view this saved chat.");
+    const response = await fetch(apiUrl(`/user/chatbot-support/${encoded}/conversation`), {
+      headers: { Accept: "application/json", Authorization: `SupportChat ${session.accessToken}` },
+      credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(10000),
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(result?.msg || "Could not load this chat history.");
+    return result;
+  };
+
+  const loadMyChatHistory = async () => {
+    setShowSupportHistory(true);
+    setSupportConversation(null);
+    setAssistantHistoryError("");
+    setSupportHistoryError("");
+    setSupportHistoryLoading(true);
+    try {
+      const response = await API.get("/user/chatbot-support/history");
+      setAccountSupportHistory(Array.isArray(response.data?.tickets) ? response.data.tickets : []);
+    } catch (error) {
+      setSupportHistoryError(error?.response?.data?.msg || "Could not load your chat history. Sign in again and retry.");
+      setAccountSupportHistory([]);
+    } finally {
+      setSupportHistoryLoading(false);
+    }
+  };
+
+  const openAccountChat = async (ticket) => {
+    const session = { ticketNumber: ticket.ticketNumber, accountLinked: true, restored: true };
+    setShowSupportHistory(false);
+    setSupportThreadError("");
+    setSupportHistoryError("");
+    if (ticket.humanSupportRequested) {
+      setSupportConversation(session);
+      try { window.sessionStorage.setItem(SUPPORT_SESSION_KEY, JSON.stringify(session)); } catch { /* Account history remains available from the server. */ }
+      setSupportThread([]);
+      setSupportStatus(ticket.status || "OPEN");
+      setSupportAssignedAgent(ticket.assignedAgent || null);
+      saveAssistantSession(null);
+      setMessages([welcome]);
+    } else {
+      try { window.sessionStorage.removeItem(SUPPORT_SESSION_KEY); } catch { /* Account history remains available from the server. */ }
+      setSupportConversation(null);
+      setSupportStatus(ticket.status || "OPEN");
+      setMessages([welcome]);
+      saveAssistantSession(session);
+    }
+  };
+
   useEffect(() => { setOpen(false); }, [location.pathname]);
+  useEffect(() => {
+    if (!open || showSupportHistory || supportConversation) return;
+    const saved = readSupportConversation();
+    if (saved) setSupportConversation(saved);
+  }, [open, showSupportHistory, supportConversation]);
   useEffect(() => {
     if (!open) return undefined;
     const previous = document.activeElement;
@@ -397,6 +560,33 @@ export default function IntelligentAssistant({ children }) {
   useEffect(() => { if (open) end.current?.scrollIntoView({ block: "nearest" }); }, [messages, supportThread, open]);
 
   useEffect(() => {
+    if (!open) return undefined;
+    let active = true;
+    let loading = false;
+    const refreshLiveAgents = async () => {
+      if (loading) return;
+      loading = true;
+      try {
+        const result = await fetchPublicJson("/user/chatbot-support/agents");
+        if (!Array.isArray(result?.agents)) throw new Error("Live queue unavailable");
+        if (!active) return;
+        setLiveAgents(result.agents.filter((agent) => typeof agent?.id === "string" && typeof agent?.name === "string"));
+        setAgentQueueState("ready");
+      } catch {
+        if (active) {
+          setLiveAgents([]);
+          setAgentQueueState("error");
+        }
+      } finally {
+        loading = false;
+      }
+    };
+    void refreshLiveAgents();
+    const timer = window.setInterval(refreshLiveAgents, 15000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [open]);
+
+  useEffect(() => {
     if (open || !voiceRecognition.current) return undefined;
     const recognition = voiceRecognition.current;
     voiceRecognition.current = null;
@@ -419,16 +609,10 @@ export default function IntelligentAssistant({ children }) {
       if (loading) return;
       loading = true;
       try {
-        const response = await fetch(apiUrl(`/user/chatbot-support/${encodeURIComponent(supportConversation.ticketNumber)}/conversation`), {
-          headers: { Accept: "application/json", Authorization: `SupportChat ${supportConversation.accessToken}` },
-          credentials: "omit",
-          cache: "no-store",
-          signal: AbortSignal.timeout(10000),
-        });
-        if (!response.ok) throw new Error(response.status === 404 ? "This support conversation is unavailable or its access has expired." : "Could not refresh support messages.");
-        const conversation = await response.json();
+        const conversation = await loadSessionConversation(supportConversation);
         if (!active) return;
         setSupportThread(Array.isArray(conversation.messages) ? conversation.messages : []);
+        setSupportAssignedAgent(conversation.assignedAgent || null);
         setSupportStatus(conversation.status || "OPEN");
         setSupportThreadError("");
       } catch (error) {
@@ -440,7 +624,31 @@ export default function IntelligentAssistant({ children }) {
     refreshConversation();
     const timer = window.setInterval(refreshConversation, 15000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [open, supportConversation?.ticketNumber, supportConversation?.accessToken]);
+  }, [open, supportConversation?.ticketNumber, supportConversation?.accessToken, supportConversation?.accountLinked]);
+
+  useEffect(() => {
+    if (!open || !assistantSession?.restored || supportConversation || showSupportHistory) return undefined;
+    let active = true;
+    const restore = async () => {
+      try {
+        const conversation = await loadSessionConversation(assistantSession);
+        if (!active) return;
+        setSupportStatus(conversation.status || "OPEN");
+        setSupportAssignedAgent(conversation.assignedAgent || null);
+        const restoredMessages = (conversation.messages || []).map((entry) => ({
+          id: `restored-${++nextMessageId.current}`,
+          role: entry.author === "USER" ? "user" : "assistant",
+          text: entry.message,
+        }));
+        setMessages(restoredMessages.length ? restoredMessages : [welcome]);
+        setAssistantHistoryError("");
+      } catch (error) {
+        if (active) setAssistantHistoryError(error instanceof Error ? error.message : "Could not restore this chat history.");
+      }
+    };
+    void restore();
+    return () => { active = false; };
+  }, [open, assistantSession?.ticketNumber, assistantSession?.restored, supportConversation, showSupportHistory]);
 
   const updateMessage = (id, updates) => {
     setMessages((current) => current.map((message) => message.id === id ? { ...message, ...updates } : message));
@@ -526,8 +734,15 @@ export default function IntelligentAssistant({ children }) {
 
   const send = async (value) => {
     const text = value.trim().slice(0, 1000);
-    if (!text) return;
+    if (!text || assistantTurnLock.current) return;
+    if (assistantSession && ["CLOSED", "CANCELLED"].includes(String(supportStatus).toUpperCase())) return;
     cancelVoiceTyping();
+    if (supportConversation) {
+      await sendSupportReply(text);
+      return;
+    }
+    assistantTurnLock.current = true;
+    setAssistantSending(true);
     const userId = `message-${++nextMessageId.current}`;
     const answerId = `message-${++nextMessageId.current}`;
     setMessages((current) => [
@@ -536,78 +751,189 @@ export default function IntelligentAssistant({ children }) {
       { id: answerId, role: "assistant", text: "Checking approved public information…", loading: true },
     ]);
     setDraft("");
-    const answer = await answerQuestion(text);
-    updateMessage(answerId, { ...answer, loading: false });
+    let persistedSession = null;
+    let canPersistAnswer = false;
+    try {
+      const savedTurn = await ensureAssistantSession(text);
+      persistedSession = savedTurn.session;
+      if (!savedTurn.created) await getSessionApiResult(savedTurn.session, "messages", { message: text });
+      canPersistAnswer = true;
+      setAssistantHistoryError("");
+    } catch (error) {
+      setAssistantHistoryError(error instanceof Error ? error.message : "This answer could not be added to chat history.");
+    }
+    try {
+      const answer = await answerQuestion(text);
+      updateMessage(answerId, { ...answer, loading: false });
+      if (canPersistAnswer && persistedSession) {
+        try {
+          await getSessionApiResult(persistedSession, "assistant-message", { message: serializeAssistantAnswer(answer) });
+          setAssistantHistoryError("");
+        } catch (error) {
+          setAssistantHistoryError(error instanceof Error ? error.message : "This answer could not be added to chat history.");
+        }
+      }
+    } catch {
+      const fallback = {
+        text: "I couldn't retrieve a reliable eFruitMandi answer right now. Please try again, or ask a human representative for help.",
+        source: { label: "eFruitMandi FAQs", path: "/faqs" },
+      };
+      updateMessage(answerId, { ...fallback, loading: false });
+      if (canPersistAnswer && persistedSession) {
+        try { await getSessionApiResult(persistedSession, "assistant-message", { message: serializeAssistantAnswer(fallback) }); }
+        catch (error) { setAssistantHistoryError(error instanceof Error ? error.message : "This answer could not be added to chat history."); }
+      }
+    } finally {
+      assistantTurnLock.current = false;
+      setAssistantSending(false);
+    }
   };
 
-  const requestHumanSupport = () => {
+  const openSupportIntake = (message, agent = null) => {
+    const selectedAgent = agent || liveAgents.find((entry) => entry.id === message?.assignedAgentId) || null;
+    setSupportIntake({
+      messageId: message?.id || "",
+      agentId: selectedAgent?.id || message?.assignedAgentId || "",
+      agentName: selectedAgent?.name || message?.assignedAgentName || "",
+      name: "",
+      email: "",
+      phone: "",
+      problem: String(message?.supportQuestion || "").slice(0, 1000),
+      error: "",
+    });
+  };
+
+  const requestHumanSupport = (agent = null) => {
     const id = `message-${++nextMessageId.current}`;
-    setMessages((current) => [...current, {
+    const message = {
       id,
       role: "assistant",
-      text: "I can send a request to chat with an eFruitMandi support representative. Staff availability is not tracked, so a reply may not be immediate; messages will appear here when staff respond.",
-      supportQuestion: "The user requested a chat with a human eFruitMandi support representative.",
+      text: agent
+        ? `To start a chat with ${agent.name}, please complete the contact and problem form below.`
+        : "Please complete the contact and problem form below to start a chat with eFruitMandi support.",
+      supportQuestion: "",
       handoff: true,
-    }]);
+      assignedAgentId: agent?.id || "",
+      assignedAgentName: agent?.name || "",
+    };
+    setMessages((current) => [...current, message]);
+    openSupportIntake(message, agent);
   };
 
-  const submitSupportQuestion = async (message) => {
-    if (!message?.supportQuestion || message.supportState === "sent" || supportRequests.current.has(message.id)) return;
+  const submitSupportQuestion = async (message, intake) => {
+    if (!message?.id || !intake?.problem || message.supportState === "sent" || supportRequests.current.has(message.id)) return;
     supportRequests.current.add(message.id);
+    setSupportIntakeSubmitting(true);
     updateMessage(message.id, { supportState: "sending" });
+    const assignedAgent = liveAgents.find((agent) => agent.id === intake.agentId) || null;
     try {
-      const response = await fetch(apiUrl("/user/chatbot-support"), {
-        method: "POST",
-        headers: { Accept: "application/json", "Content-Type": "application/json" },
-        credentials: "omit",
-        cache: "no-store",
-        body: JSON.stringify({ question: message.supportQuestion }),
-        signal: AbortSignal.timeout(10000),
+      const body = { question: intake.problem, problem: intake.problem, name: intake.name, email: intake.email, phone: intake.phone, agentId: intake.agentId || "" };
+      const existingSession = assistantSessionRef.current;
+      let result;
+      if (existingSession) {
+        if (existingSession.accountLinked && window.localStorage.getItem("accessToken")) {
+          const response = await API.post(`/user/chatbot-support/history/${encodeURIComponent(existingSession.ticketNumber)}/handoff`, body);
+          result = response.data;
+        } else {
+          if (!existingSession.accessToken) throw new Error("Sign in to continue this saved chat.");
+          const response = await fetch(apiUrl(`/user/chatbot-support/${encodeURIComponent(existingSession.ticketNumber)}/handoff`), {
+            method: "POST",
+            headers: { Accept: "application/json", "Content-Type": "application/json", Authorization: `SupportChat ${existingSession.accessToken}` },
+            credentials: "omit", cache: "no-store", body: JSON.stringify(body), signal: AbortSignal.timeout(10000),
+          });
+          result = await response.json().catch(() => null);
+          if (!response.ok) throw new Error(result?.msg || "Support handoff unavailable");
+        }
+      } else {
+        const headers = { Accept: "application/json", "Content-Type": "application/json" };
+        const accessToken = window.localStorage.getItem("accessToken");
+        if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+        const response = await fetch(apiUrl("/user/chatbot-support"), {
+          method: "POST", headers, credentials: "omit", cache: "no-store", body: JSON.stringify(body), signal: AbortSignal.timeout(10000),
+        });
+        result = await response.json().catch(() => null);
+        if (!response.ok) throw new Error(result?.msg || "Support intake unavailable");
+      }
+      if (!result?.ticketNumber) throw new Error(result?.msg || "Support intake unavailable");
+      updateMessage(message.id, {
+        supportState: "sent",
+        ticketNumber: result.ticketNumber,
+        assignedAgentName: intake.agentName || assignedAgent?.name || "",
       });
-      const result = response.ok ? await response.json() : null;
-      if (!response.ok || !result?.ticketNumber) throw new Error("Support intake unavailable");
-      updateMessage(message.id, { supportState: "sent", ticketNumber: result.ticketNumber });
-      if (typeof result.accessToken === "string") {
-        const credential = { ticketNumber: result.ticketNumber, accessToken: result.accessToken };
+      setSupportIntake(null);
+      setSupportAssignedAgent(assignedAgent ? {
+        id: assignedAgent.id,
+        name: assignedAgent.name,
+        profileImage: assignedAgent.profileImage || "",
+        isLive: true,
+      } : null);
+      if (typeof result.accessToken === "string" || existingSession?.accountLinked) {
+        const credential = {
+          ticketNumber: result.ticketNumber,
+          ...(result.accessToken || existingSession?.accessToken ? { accessToken: result.accessToken || existingSession.accessToken } : {}),
+          accountLinked: Boolean(result.accountLinked || existingSession?.accountLinked),
+        };
         try { window.sessionStorage.setItem(SUPPORT_SESSION_KEY, JSON.stringify(credential)); } catch { /* Keep the active conversation in memory if storage is unavailable. */ }
+        saveAssistantSession(null);
         setSupportConversation(credential);
-        setSupportThread([]);
-        setSupportStatus("OPEN");
+        setSupportThread(Array.isArray(result.messages) ? result.messages : []);
+        setSupportStatus(result.status || "OPEN");
+        setSupportAssignedAgent(result.assignedAgent || (assignedAgent ? {
+          id: assignedAgent.id, name: assignedAgent.name, profileImage: assignedAgent.profileImage || "", isLive: true,
+        } : null));
         setSupportThreadError("");
       } else {
         updateMessage(message.id, { continuationUnavailable: true });
       }
-    } catch {
-      updateMessage(message.id, { supportState: "error" });
+    } catch (error) {
+      const supportError = error instanceof Error ? error.message : "Support intake unavailable";
+      updateMessage(message.id, {
+        supportState: "error",
+        supportError,
+      });
+      setSupportIntake((current) => current?.messageId === message.id ? { ...current, error: supportError } : current);
     } finally {
       supportRequests.current.delete(message.id);
+      setSupportIntakeSubmitting(false);
     }
   };
 
-  const sendSupportReply = async (event) => {
+  const handleSupportIntakeSubmit = async (event) => {
     event.preventDefault();
-    const text = supportDraft.trim();
-    if (!text || text.length > 1000 || supportSending || !supportConversation || supportStatus === "CANCELLED") return;
+    if (!supportIntake || supportIntakeSubmitting) return;
+    const email = String(supportIntake.email || "").trim().toLowerCase();
+    const phone = String(supportIntake.phone || "").replace(/[\s().-]/g, "").trim();
+    const problem = String(supportIntake.problem || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+    const name = String(supportIntake.name || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+    let error = "";
+    if (name.length < 2 || name.length > 100) error = "Enter a name of 2 to 100 characters.";
+    else if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) error = "Enter a valid email address.";
+    else if (!/^\+?\d{8,15}$/.test(phone)) error = "Enter a phone number with 8 to 15 digits.";
+    else if (problem.length < 5 || problem.length > 1000) error = "Describe your problem in 5 to 1000 characters.";
+    if (error) {
+      setSupportIntake({ ...supportIntake, name, email, phone, problem, error });
+      return;
+    }
+    const message = messages.find((entry) => entry.id === supportIntake.messageId);
+    if (!message) {
+      setSupportIntake({ ...supportIntake, error: "Start a new support request and try again." });
+      return;
+    }
+    setSupportIntake({ ...supportIntake, name, email, phone, problem, error: "" });
+    await submitSupportQuestion(message, { ...supportIntake, name, email, phone, problem });
+  };
+
+  const sendSupportReply = async (value) => {
+    const text = String(value || "").trim();
+    if (!text || text.length > 1000 || supportSending || !supportConversation || ["CLOSED", "CANCELLED"].includes(supportStatus)) return;
     setSupportSending(true);
     setSupportThreadError("");
     try {
-      const response = await fetch(apiUrl(`/user/chatbot-support/${encodeURIComponent(supportConversation.ticketNumber)}/messages`), {
-        method: "POST",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          Authorization: `SupportChat ${supportConversation.accessToken}`,
-        },
-        credentials: "omit",
-        cache: "no-store",
-        body: JSON.stringify({ message: text }),
-        signal: AbortSignal.timeout(10000),
-      });
-      const result = response.ok ? await response.json() : null;
-      if (!response.ok || !result?.success) throw new Error(response.status === 409 ? "This conversation is closed. Contact support to continue." : "Your message could not be sent. Please try again.");
+      const result = await getSessionApiResult(supportConversation, "messages", { message: text });
+      if (!result?.success) throw new Error("Your message could not be sent. Please try again.");
       setSupportThread(Array.isArray(result.messages) ? result.messages : []);
       setSupportStatus(result.status || "OPEN");
-      setSupportDraft("");
+      setDraft("");
     } catch (error) {
       setSupportThreadError(error instanceof Error ? error.message : "Your message could not be sent. Please try again.");
     } finally {
@@ -616,19 +942,52 @@ export default function IntelligentAssistant({ children }) {
   };
 
   const phoneLink = business.phone.replace(/[^+\d]/g, "");
+  const assignedAgentFromQueue = supportAssignedAgent
+    ? liveAgents.find((agent) => agent.id === supportAssignedAgent.id)
+    : null;
+  const assignedSupportAgent = supportAssignedAgent ? {
+    ...supportAssignedAgent,
+    ...(assignedAgentFromQueue || {}),
+    isLive: assignedAgentFromQueue
+      ? true
+      : agentQueueState === "error" || agentQueueState === "loading"
+        ? Boolean(supportAssignedAgent.isLive)
+        : false,
+  } : null;
+  const hasAccountToken = typeof window !== "undefined" && Boolean(window.localStorage.getItem("accessToken"));
   return <AssistantContext.Provider value={{ open, setOpen }}>{children}{createPortal(<div className="ef-ai">
     {open && <>
       <div className="ef-ai-backdrop" onClick={() => setOpen(false)} aria-hidden="true" />
       <section ref={panel} className="ef-ai-panel" role="dialog" aria-modal="true" aria-labelledby="ef-ai-title" tabIndex={-1}>
         <header className="ef-ai-header">
           <span className="ef-ai-header-mark"><AiMark /></span>
-          <div className="ef-ai-heading"><h2 id="ef-ai-title">eFruitMandi Assistant</h2><p>Platform help <span>eFruitMandi only</span></p></div>
+          <div className="ef-ai-heading"><h2 id="ef-ai-title">eFruitMandi Assistant</h2><p>Live representatives <span>eFruitMandi only</span></p></div>
           <button className="ef-ai-close" type="button" title="Close assistant (Esc)" aria-label="Close assistant" onClick={() => setOpen(false)}><CloseMark /></button>
         </header>
-        <div className="ef-ai-toolbar"><span>eFruitMandi information · platform-only answers</span><button type="button" onClick={() => { cancelVoiceTyping(); setMessages([welcome]); setDraft(""); }}>New chat</button></div>
+        {!supportConversation && !showSupportHistory && <section className="ef-ai-agent-queue" aria-label="Live eFruitMandi support representative queue">
+          <div className="ef-ai-agent-queue-heading">
+            <strong>LIVE REPRESENTATIVE QUEUE</strong>
+            <span>{agentQueueState === "loading" ? "Checking…" : agentQueueState === "error" ? "Unavailable" : `${liveAgents.length} live`}</span>
+          </div>
+          {liveAgents.length > 0 ? <ol className="ef-ai-agent-list">
+            {liveAgents.map((agent, index) => <li key={agent.id}>
+              <span className="ef-ai-agent-position" aria-label={`Queue position ${agent.position || index + 1}`}>{agent.position || index + 1}</span>
+              <span className="ef-ai-agent-avatar" aria-hidden="true">{agent.profileImage ? <img src={agent.profileImage} alt="" /> : String(agent.name || "S").split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span>
+              <span className="ef-ai-agent-details"><span className="ef-ai-agent-name">{agent.name}</span></span>
+              <span className="ef-ai-agent-live"><i aria-hidden="true" />Live</span>
+              <button className="ef-ai-agent-connect" type="button" onClick={() => requestHumanSupport(agent)} disabled={Boolean(supportConversation || supportIntake || supportIntakeSubmitting || assistantSending)}>Chat</button>
+            </li>)}
+          </ol> : <p className="ef-ai-agent-empty" role="status">{agentQueueState === "loading" ? "Checking for live representatives…" : agentQueueState === "error" ? "Live availability could not be loaded. You can still send a support request below." : "No representative is live right now. You can still send a support request below."}</p>}
+        </section>}
+        <div className="ef-ai-toolbar"><span>{showSupportHistory ? "My eFruitMandi chat history" : supportConversation ? `Human support · ${supportConversation.ticketNumber}` : assistantSession ? `eFruitMandi chat · ${assistantSession.ticketNumber}` : "eFruitMandi information · platform-only answers"}</span><div className="ef-ai-toolbar-actions">{hasAccountToken && <button type="button" onClick={loadMyChatHistory}>My chat history</button>}{showSupportHistory ? <button type="button" onClick={() => { setSupportConversation(readSupportConversation()); setShowSupportHistory(false); }}>Back to chat</button> : (!supportConversation || ["CLOSED", "CANCELLED"].includes(supportStatus)) && <button type="button" onClick={() => { cancelVoiceTyping(); try { window.sessionStorage.removeItem(SUPPORT_SESSION_KEY); } catch { /* A fresh conversation can still start in memory. */ } setSupportConversation(null); setMessages([welcome]); setDraft(""); setSupportIntake(null); setSupportStatus(""); setAssistantHistoryError(""); setShowSupportHistory(false); saveAssistantSession(null); }}>New chat</button>}</div></div>
         <div className="ef-ai-messages" role="log" aria-label="Conversation" aria-live="polite" aria-relevant="additions">
-          {messages.map((message) => <div key={message.id} className={`ef-ai-message ef-ai-message--${message.role}`}>
-            <span className="ef-ai-speaker">{message.role === "user" ? "You" : "Assistant"}</span>
+          {showSupportHistory ? <section className="ef-ai-history" aria-label="Saved chat history">
+            {supportHistoryLoading ? <p role="status">Loading your chat history…</p> : supportHistoryError ? <p role="alert" className="ef-ai-support-thread-error">{supportHistoryError}</p> : !accountSupportHistory.length ? <p>No saved chats are linked to this account yet.</p> : accountSupportHistory.map((ticket) => <button type="button" className="ef-ai-history-item" key={ticket.ticketNumber} onClick={() => void openAccountChat(ticket)}>
+              <span><strong>{ticket.subject || ticket.ticketNumber}</strong><small>{ticket.ticketNumber} · {String(ticket.status || "OPEN").replace(/_/g, " ")} · {ticket.humanSupportRequested ? "Human support" : "Assistant chat"}</small></span>
+              <span>{ticket.lastMessage || "Open conversation"}</span>
+            </button>)}
+          </section> : !supportConversation && messages.map((message) => <div key={message.id} className={`ef-ai-message ef-ai-message--${message.role}`}>
+            <span className="ef-ai-speaker">{message.role === "user" ? "You" : supportConversation && assignedSupportAgent?.name ? assignedSupportAgent.name : "eFruitMandi Assistant"}</span>
             <p>{message.text}</p>
             {message.steps?.length > 0 && <ol className="mt-2 list-decimal space-y-2 pl-5 text-sm">
               {message.steps.map((step, index) => <li key={`${step.title}-${index}`} className="rounded-lg bg-gray-50 p-2">
@@ -642,48 +1001,75 @@ export default function IntelligentAssistant({ children }) {
               {item.details && <p className="text-xs text-gray-600">{item.details}</p>}
             </li>)}</ul>}
             {message.source && <p className="text-xs"><span className="font-semibold">Source: </span><Link className="font-bold text-green-800 underline" to={message.source.path}>{message.source.label}</Link></p>}
-            {message.supportQuestion && <div className="mt-2 text-xs">
+            {(message.supportQuestion || message.handoff) && <div className="mt-2 text-xs">
               <button
                 className="rounded-lg border border-green-700 px-3 py-2 font-bold text-green-800 disabled:opacity-60"
                 type="button"
-                disabled={message.supportState === "sending" || message.supportState === "sent"}
-                onClick={() => submitSupportQuestion(message)}
-              >{message.supportState === "sending" ? "Sending…" : message.supportState === "sent" ? `Sent · ${message.ticketNumber}` : message.handoff ? "Start chat with eFruitMandi support" : "Send this question to support"}</button>
-              {message.supportState === "error" && <p className="mt-1 text-red-700">The request could not be submitted. You can retry or use the <Link className="font-bold underline" to="/contact-us">Contact page</Link>.</p>}
-              {message.supportState === "sent" && <p className="mt-1">{message.handoff ? "Your chat request is in the eFruitMandi support inbox. Staff replies will appear here." : "Your question was added to the support queue."}</p>}
+                disabled={assistantSending || message.supportState === "sending" || message.supportState === "sent" || Boolean(supportIntake || supportIntakeSubmitting)}
+                onClick={() => openSupportIntake(message)}
+              >{message.supportState === "sending" ? "Connecting…" : message.supportState === "sent" ? `Connected · ${message.ticketNumber}` : message.handoff ? "Start chat with eFruitMandi support" : "Send this question to support"}</button>
+              {message.supportState === "error" && <p className="mt-1 text-red-700">{message.supportError || "The request could not be submitted."} You can retry or use the <Link className="font-bold underline" to="/contact-us">Contact page</Link>.</p>}
+              {message.supportState === "sent" && <p className="mt-1">{message.handoff ? `${message.assignedAgentName ? `Your chat with ${message.assignedAgentName} is` : "Your question is"} in the eFruitMandi support inbox. Replies will appear here.` : "Your question was added to the support queue."}</p>}
               {message.continuationUnavailable && <p className="mt-1">Secure chat access was not returned. Use the <Link className="font-bold underline" to="/contact-us">Contact page</Link> to continue.</p>}
             </div>}
           </div>)}
-          {supportConversation && <section className="mt-4 rounded-xl border border-green-200 bg-white p-3" aria-label="Support conversation">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-extrabold text-gray-900">Support conversation · {supportConversation.ticketNumber}</h3>
-              {supportStatus && <span className="rounded-full bg-green-50 px-2 py-1 text-xs font-bold text-green-800">{supportStatus.replace(/_/g, " ")}</span>}
+          {assistantHistoryError && !showSupportHistory && <p className="ef-ai-support-thread-error" role="alert">{assistantHistoryError}</p>}
+          {assistantSession && ["CLOSED", "CANCELLED"].includes(supportStatus) && <p className="ef-ai-support-thread-error" role="status">This saved conversation is closed. Start a new chat to continue.</p>}
+          {supportIntake && <form className="ef-ai-support-intake" onSubmit={handleSupportIntakeSubmit} aria-label="Human support contact form">
+            <div>
+              <h3>Start a human support chat</h3>
+              <p>{supportIntake.agentName ? `Requesting ${supportIntake.agentName}. ` : ""}Share your contact details and describe the problem before the chat starts.</p>
             </div>
-            <p className="mt-1 text-xs text-gray-600">Conversation access stays in this browser tab. Staff availability is not shown; messages refresh about every 15 seconds while this assistant is open.</p>
-            <p className="mt-1 text-xs text-gray-600">Other support options: <a className="font-bold text-green-800 underline" href={`tel:${phoneLink}`}>{business.phone}</a> · <a className="font-bold text-green-800 underline" href={`mailto:${business.email}`}>{business.email}</a></p>
-            {supportThreadError && <p className="mt-2 text-xs text-red-700">{supportThreadError}</p>}
-            <div className="mt-3 max-h-56 space-y-2 overflow-y-auto" aria-live="polite">
-              {!supportThread.length && !supportThreadError && <p className="text-xs text-gray-500">Loading conversation…</p>}
-              {supportThread.map((entry, index) => <article key={`${entry.createdAt || "message"}-${index}`} className={`rounded-lg p-2 text-sm ${entry.author === "SUPPORT" ? "bg-green-50" : "bg-gray-50"}`}>
-                <div className="flex justify-between gap-2 text-[11px] font-bold text-gray-600"><span>{entry.author === "SUPPORT" ? "Support team" : "You"}</span><time>{formatDateTime(entry.createdAt)}</time></div>
-                <p className="mt-1 whitespace-pre-wrap">{entry.message}</p>
-              </article>)}
+            <label htmlFor="ef-ai-support-name">Name</label>
+            <input id="ef-ai-support-name" name="name" type="text" autoComplete="name" maxLength={100} minLength={2} required value={supportIntake.name} onChange={(event) => setSupportIntake((current) => ({ ...current, name: event.target.value, error: "" }))} placeholder="Your name" />
+            <label htmlFor="ef-ai-support-email">Email address</label>
+            <input id="ef-ai-support-email" name="email" type="email" autoComplete="email" maxLength={254} required value={supportIntake.email} onChange={(event) => setSupportIntake((current) => ({ ...current, email: event.target.value, error: "" }))} placeholder="you@example.com" />
+            <label htmlFor="ef-ai-support-phone">Phone number</label>
+            <input id="ef-ai-support-phone" name="phone" type="tel" inputMode="tel" autoComplete="tel" maxLength={24} required value={supportIntake.phone} onChange={(event) => setSupportIntake((current) => ({ ...current, phone: event.target.value, error: "" }))} placeholder="+91 98765 43210" />
+            <label htmlFor="ef-ai-support-problem">Problem statement</label>
+            <textarea id="ef-ai-support-problem" name="problem" rows={4} maxLength={1000} minLength={5} required value={supportIntake.problem} onChange={(event) => setSupportIntake((current) => ({ ...current, problem: event.target.value, error: "" }))} placeholder="Tell us what you need help with" />
+            {supportIntake.error && <p className="ef-ai-support-intake-error" role="alert">{supportIntake.error}</p>}
+            <p className="ef-ai-support-intake-consent">By starting the chat, you agree to share these details with eFruitMandi support so the team can respond.</p>
+            <div className="ef-ai-support-intake-actions">
+              <button type="button" onClick={() => setSupportIntake(null)} disabled={supportIntakeSubmitting}>Cancel</button>
+              <button type="submit" disabled={supportIntakeSubmitting}>{supportIntakeSubmitting ? "Starting…" : "Start chat"}</button>
             </div>
-            {supportStatus === "CANCELLED" ? <p className="mt-3 text-xs text-gray-600">This conversation was cancelled. Contact support using the details above.</p> : <form className="mt-3 flex items-end gap-2" onSubmit={sendSupportReply}>
-              <label className="ef-ai-sr" htmlFor="ef-ai-support-reply">Reply to support</label>
-              <textarea id="ef-ai-support-reply" rows={2} maxLength={1000} className="min-h-10 min-w-0 flex-1 resize-y rounded-lg border border-gray-300 p-2 text-sm" value={supportDraft} onChange={(event) => setSupportDraft(event.target.value)} placeholder="Write a follow-up message" />
-              <button type="submit" disabled={!supportDraft.trim() || supportSending} className="rounded-lg bg-green-800 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">{supportSending ? "Sending…" : "Reply"}</button>
-            </form>}
-          </section>}
+          </form>}
+          {supportConversation && <>
+            <div className="ef-ai-support-mode" role="status">
+              <strong>Human support chat · {supportStatus.replace(/_/g, " ") || "Connecting"}</strong>
+              <span>Messages refresh about every 15 seconds. Contact options: <a href={`tel:${phoneLink}`}>{business.phone}</a> · <a href={`mailto:${business.email}`}>{business.email}</a></span>
+              {assignedSupportAgent ? <div className="ef-ai-support-agent">
+                <span className="ef-ai-support-agent-avatar">{assignedSupportAgent.profileImage ? <img src={assignedSupportAgent.profileImage} alt="" /> : String(assignedSupportAgent.name || "S").split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span>
+                <span className="ef-ai-support-agent-name">{assignedSupportAgent.name}</span>
+                <span className={`ef-ai-support-agent-status${assignedSupportAgent.isLive ? " is-live" : ""}`}><i aria-hidden="true" />{assignedSupportAgent.isLive ? "Live" : "Offline"}</span>
+              </div> : liveAgents.length > 0 ? <div className="ef-ai-support-live-list" aria-label="Live representatives">
+                <strong>Live now</strong>
+                {liveAgents.map((agent) => <span className="ef-ai-support-live-agent" key={agent.id}>
+                  <span className="ef-ai-support-agent-avatar">{agent.profileImage ? <img src={agent.profileImage} alt="" /> : String(agent.name || "S").split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span>
+                  <span>{agent.name}</span>
+                  <span className="ef-ai-support-agent-status is-live"><i aria-hidden="true" />Live</span>
+                </span>)}
+              </div> : <strong className="ef-ai-support-waiting">Waiting for a representative</strong>}
+            </div>
+            {supportThreadError && <p className="ef-ai-support-thread-error" role="alert">{supportThreadError}</p>}
+            {!supportThread.length && !supportThreadError && <p className="ef-ai-support-thread-loading">Loading support messages…</p>}
+            {supportThread.map((entry, index) => <article key={`${entry.createdAt || "message"}-${index}`} className={`ef-ai-message ef-ai-message--${entry.author === "USER" ? "user" : "assistant"}`}>
+              <span className="ef-ai-speaker">{entry.author === "SUPPORT" ? entry.authorName || "eFruitMandi Support" : entry.author === "ASSISTANT" ? "eFruitMandi Assistant" : "You"}</span>
+              <p>{entry.message}</p>
+              <time className="ef-ai-support-time">{formatDateTime(entry.createdAt)}</time>
+            </article>)}
+            {["CLOSED", "CANCELLED"].includes(supportStatus) && <p className="ef-ai-support-thread-error">This conversation is closed. Contact support using the details above.</p>}
+          </>}
           <div ref={end} />
         </div>
-        <div className="ef-ai-suggestions" aria-label="Suggested topics">
-          {prompts.map((prompt) => <button key={prompt} type="button" onClick={() => send(prompt)}>{prompt}</button>)}
-          {!supportConversation && <button type="button" onClick={requestHumanSupport}>Chat with a human</button>}
-        </div>
-        <form className="ef-ai-composer" onSubmit={(event) => { event.preventDefault(); send(draft); }}>
-          <label className="ef-ai-sr" htmlFor="ef-ai-input">Message the assistant</label>
-          <textarea id="ef-ai-input" rows="2" maxLength={1000} placeholder="Ask me about eFruitMandi…" value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(draft); } }} />
+        {!supportConversation && !showSupportHistory && <div className="ef-ai-suggestions" aria-label="Suggested topics">
+          {prompts.map((prompt) => <button key={prompt} type="button" onClick={() => send(prompt)} disabled={assistantSending}>{prompt}</button>)}
+          {!supportConversation && !supportIntake && <button type="button" onClick={requestHumanSupport} disabled={assistantSending}>Chat with a human</button>}
+        </div>}
+        {showSupportHistory ? null : <form className="ef-ai-composer" onSubmit={(event) => { event.preventDefault(); send(draft); }}>
+          <label className="ef-ai-sr" htmlFor="ef-ai-input">{supportConversation ? "Message human support" : "Message the assistant"}</label>
+          <textarea id="ef-ai-input" rows="2" maxLength={1000} disabled={assistantSending || Boolean(supportConversation && (["CLOSED", "CANCELLED"].includes(supportStatus) || supportSending)) || Boolean(assistantSession && ["CLOSED", "CANCELLED"].includes(supportStatus))} placeholder={supportConversation ? "Message eFruitMandi support…" : "Ask me about eFruitMandi…"} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(draft); } }} />
           {SpeechRecognition && <select
             className="ef-ai-voice-language"
             aria-label="Voice typing language"
@@ -704,12 +1090,12 @@ export default function IntelligentAssistant({ children }) {
             title={SpeechRecognition ? (isListening ? "Stop voice typing" : "Start voice typing") : "Voice typing is not supported in this browser"}
             onClick={toggleVoiceTyping}
           ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8" /></svg></button>
-          <button type="submit" disabled={!draft.trim()} aria-label="Send message"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m5 12 7-7 7 7M12 5v14" /></svg></button>
-        </form>
+          <button type="submit" disabled={assistantSending || !draft.trim() || Boolean(supportConversation && (supportSending || ["CLOSED", "CANCELLED"].includes(supportStatus))) || Boolean(assistantSession && ["CLOSED", "CANCELLED"].includes(supportStatus))} aria-label={supportConversation ? "Send support message" : "Send message"}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m5 12 7-7 7 7M12 5v14" /></svg></button>
+        </form>}
         {voiceStatus
           ? <p className="ef-ai-voice-status" role="status" aria-live="polite">{voiceStatus}</p>
           : !SpeechRecognition && <p className="ef-ai-voice-status" role="status">Voice typing is not supported in this browser. Type your question instead.</p>}
-        <p className="ef-ai-note">Answers stay within eFruitMandi information. Ask for a human representative if you need more help. Avoid sharing personal or KYC details. Voice recognition is handled by your browser and may use its speech service; review the text before sending.</p>
+        <p className="ef-ai-note">{supportConversation ? "Your messages go to the eFruitMandi support conversation. Voice recognition is handled by your browser and may use its speech service; review the text before sending." : "Answers stay within eFruitMandi information. Ask for a human representative if you need more help. Avoid sharing personal or KYC details. Voice recognition is handled by your browser and may use its speech service; review the text before sending."}</p>
       </section>
     </>}
   </div>, document.body)}</AssistantContext.Provider>;
