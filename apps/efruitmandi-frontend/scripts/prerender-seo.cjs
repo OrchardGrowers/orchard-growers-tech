@@ -361,10 +361,32 @@ const staticRoutes = [
   },
   {
     path: "/mandi-rates",
-    title: "Mandi Rates | Fruit Market Prices | eFruitMandi",
-    description: "View mandi rates and fruit market price information for buyers, growers and marketplace visitors on eFruitMandi.",
-    h1: "Mandi Rates",
-    body: "Mandi Rates on eFruitMandi help visitors review fruit market price context, public rate information and marketplace sourcing signals.",
+    title: "Live Mandi Price Today in India | eFruitMandi",
+    description: "Find latest available fruit mandi prices in India from AGMARKNET. Filter by fruit, state, district or market and compare min, modal and max rates per kg.",
+    h1: "Live Mandi Prices for Fruits in India",
+    body: "Check the latest available fruit mandi prices and mandi bhav from AGMARKNET. Filter records by fruit, state, district or market, and compare minimum, modal and maximum prices per kg.",
+    sections: [
+      {
+        heading: "Compare fruit mandi prices across India",
+        body: "Browse available records by fruit, state, district and market. Each record shows the commodity, variety, market arrival date and minimum, modal and maximum price in rupees per kg.",
+      },
+      {
+        heading: "How to read live mandi price data",
+        body: "The modal price is the commonly reported market price for the record; minimum and maximum show its reported range. The date is the market arrival date supplied with the record.",
+      },
+      {
+        heading: "Are live mandi prices real-time?",
+        body: "These are the latest available AGMARKNET-reported market records, not guaranteed second-by-second auction quotes. Reporting and feed update times vary by mandi. Confirm the current rate with your local mandi or commission agent before trading.",
+      },
+    ],
+    hideMarketplaceCopy: true,
+    schemas: [
+      buildCollectionPageSchema(
+        `${SITE_URL}/mandi-rates`,
+        "Live Mandi Prices for Fruits in India",
+        "Latest available AGMARKNET fruit mandi prices by market, with arrival dates and min, modal and max rates per kg."
+      ),
+    ],
   },
 ];
 
@@ -499,13 +521,17 @@ function renderFallback(meta, categories = fruitLotCategories || []) {
   const links = getPublicLinks(categories)
     .map((link) => `<a href="${escapeHtml(link.href)}">${escapeHtml(link.label)}</a>`)
     .join(" | ");
+  const marketplaceCopy = meta.hideMarketplaceCopy
+    ? ""
+    : `<h2>eFruitMandi Marketplace</h2>
+        <p>Public eFruitMandi pages support Live Deals, Active Deals, Completed Deals, Fruit Lots, Buy Lots, Sell Lots and Marketplace discovery for fresh fruit trade.</p>`;
 
   return `      <main style="background:#f7fff4;color:#123;padding:32px;font-family:Arial,sans-serif;line-height:1.6">
         <h1>${escapeHtml(meta.h1)}</h1>
         <p>${escapeHtml(meta.description)}</p>
-        <h2>eFruitMandi Marketplace</h2>
+        ${meta.hideMarketplaceCopy ? "" : "<h2>About this page</h2>"}
         <p>${escapeHtml(meta.body)}</p>
-        <p>Public eFruitMandi pages support Live Deals, Active Deals, Completed Deals, Fruit Lots, Buy Lots, Sell Lots and Marketplace discovery for fresh fruit trade.</p>
+        ${marketplaceCopy}
         <nav aria-label="Important eFruitMandi pages">${links}</nav>
       </main>`;
 }
@@ -755,9 +781,17 @@ function outputPathForRoute(routePath) {
 
 function prerenderRoute(baseHtml, meta) {
   const withHead = meta.schemas ? replaceProfileHeadTags(baseHtml, meta) : replaceHeadTags(baseHtml, meta);
-  const fallback = meta.sections ? renderFallback(meta).replace("</main>",
-    meta.sections.map((section) => "<section><h2>" + escapeHtml(section.title) + "</h2>" +
-      section.body.map((paragraph) => "<p>" + escapeHtml(paragraph) + "</p>").join("") + "</section>").join("") + "</main>") : renderFallback(meta);
+  const sectionMarkup = Array.isArray(meta.sections)
+    ? meta.sections.map((section) => {
+        const heading = section.heading || section.title || "";
+        const paragraphs = Array.isArray(section.body) ? section.body : [section.body];
+        const bodyMarkup = paragraphs.map((paragraph) => "<p>" + escapeHtml(paragraph) + "</p>").join("");
+        return "<section><h2>" + escapeHtml(heading) + "</h2>" + bodyMarkup + "</section>";
+      }).join("")
+    : "";
+  const fallback = sectionMarkup
+    ? renderFallback(meta).replace("</main>", sectionMarkup + "</main>")
+    : renderFallback(meta);
   const withFallback = replaceRootContent(withHead, fallback);
   const outputPath = outputPathForRoute(meta.path);
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });

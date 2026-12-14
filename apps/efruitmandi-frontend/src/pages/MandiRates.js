@@ -79,16 +79,27 @@ export default function MandiRates() {
     availabilityResolved &&
     availableMandiSlugs.includes(selectedFruitSlug);
   const invalidCommodity = Boolean(commoditySlug && !findFruitEntity(commoditySlug));
+  const availableFruitPages = useMemo(
+    () =>
+      (Array.isArray(availableMandiSlugs) ? availableMandiSlugs : [])
+        .map((slug) => {
+          const fruit = findFruitEntity(slug);
+          return fruit ? { slug: fruit.slug, name: fruit.name } : null;
+        })
+        .filter(Boolean)
+        .sort((left, right) => left.name.localeCompare(right.name)),
+    [availableMandiSlugs]
+  );
   const pageTitle = invalidCommodity ? "Mandi rate page unavailable | eFruitMandi" : selectedCommodity
     ? hasResolvedRates
       ? `${selectedCommodity} Mandi Rates Today | eFruitMandi`
       : `${selectedCommodity} Mandi Rates | eFruitMandi`
-    : "Fruit Mandi Rates Today | eFruitMandi";
+    : "Live Mandi Price Today in India | eFruitMandi";
   const pageDescription = invalidCommodity ? "This mandi-rate page is unavailable." : selectedCommodity
     ? hasResolvedRates
       ? `Check latest ${selectedCommodity.toLowerCase()} mandi rates from AGMARKNET markets across India with min, modal and max price per kg.`
       : `Check available ${selectedCommodity.toLowerCase()} mandi-rate information and related fruit marketplace pages on eFruitMandi.`
-    : "Check latest fruit mandi rates from AGMARKNET markets across India with commodity, variety, market, district, state and price per kg.";
+    : "Find latest available fruit mandi prices in India from AGMARKNET. Filter by fruit, state, district or market and compare min, modal and max rates per kg.";
   const robots = commoditySlug && !availabilityResolved
     ? initialRobots
     : getMandiPageRobots({
@@ -183,15 +194,19 @@ export default function MandiRates() {
           <div className="mx-auto max-w-6xl">
             <p className="flex items-center gap-2 text-xs font-extrabold uppercase text-green-100">
               <FaChartLine />
-              AGMARKNET fruit rates
+              Live Mandi Price · AGMARKNET fruit rates
             </p>
             <div className="mt-2 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
               <div>
                 <h1 className="text-2xl font-black leading-tight md:text-3xl">
-                  {invalidCommodity ? "Mandi rate page unavailable" : selectedCommodity ? `${selectedCommodity} Mandi Rates` : "Fruit Mandi Rates"}
+                  {invalidCommodity ? "Mandi rate page unavailable" : selectedCommodity ? `${selectedCommodity} Mandi Rates` : "Live Mandi Prices for Fruits in India"}
                 </h1>
                 <p className="mt-2 max-w-2xl text-sm font-semibold leading-6 text-green-50">
-                  Stored Government of India mandi prices for fruit markets across India.
+                  {invalidCommodity
+                    ? "This fruit mandi price page is unavailable."
+                    : selectedCommodity
+                      ? `Latest available ${selectedCommodity.toLowerCase()} mandi prices reported by AGMARKNET, with market arrival dates and rates per kg.`
+                      : "Browse the latest available fruit mandi prices from AGMARKNET. Filter by fruit, state, district or market and compare min, modal and max rates per kg."}
                 </p>
               </div>
               <div className="inline-flex min-h-11 items-center gap-2 rounded-md bg-white px-3 py-2 text-xs font-extrabold text-green-800">
@@ -238,6 +253,24 @@ export default function MandiRates() {
             options={districtOptions}
           />
         </section>
+
+        {!selectedCommodity && availableFruitPages.length > 0 && (
+          <nav
+            aria-label="Browse live fruit mandi prices"
+            className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-green-100 bg-white p-3"
+          >
+            <span className="text-xs font-extrabold text-gray-700">Browse live mandi prices:</span>
+            {availableFruitPages.map((fruit) => (
+              <Link
+                key={fruit.slug}
+                to={`/mandi-rates/${fruit.slug}`}
+                className="inline-flex min-h-10 items-center rounded-full bg-green-50 px-3 py-1.5 text-xs font-bold text-green-800 ring-1 ring-green-100"
+              >
+                {fruit.name} mandi price
+              </Link>
+            ))}
+          </nav>
+        )}
 
         {selectedCommodity && (
           <div className="mt-3">
@@ -374,6 +407,22 @@ export default function MandiRates() {
               </tbody>
             </table>
           </div>
+        </section>
+        <section
+          aria-labelledby="mandi-price-guide"
+          className="mt-8 rounded-md border border-green-100 bg-white p-4 md:p-6"
+        >
+          <h2 id="mandi-price-guide" className="text-lg font-extrabold text-gray-950">
+            How to read live mandi prices
+          </h2>
+          <ul className="mt-3 list-disc space-y-2 pl-5 text-sm leading-6 text-gray-700">
+            <li>Rates are shown in Indian rupees per kg as minimum, modal and maximum prices.</li>
+            <li>The date in each row is the reported market arrival date; use it to judge how recent that record is.</li>
+            <li>Prices come from the latest available AGMARKNET feed records. Mandi reporting times vary, so they may not be real-time auction quotes.</li>
+          </ul>
+          <p className="mt-3 text-sm leading-6 text-gray-700">
+            Confirm the current rate with your local mandi or commission agent before making a trading decision.
+          </p>
         </section>
       </main>
     </>
