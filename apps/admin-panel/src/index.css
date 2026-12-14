@@ -205,6 +205,11 @@ body {
   color: #047857 !important;
 }
 
+.admin-theme-light .bg-emerald-950.text-emerald-100,
+.admin-theme-light .bg-emerald-950.text-emerald-200 {
+  color: #166534 !important;
+}
+
 .admin-theme-light input,
 .admin-theme-light textarea,
 .admin-theme-light select {

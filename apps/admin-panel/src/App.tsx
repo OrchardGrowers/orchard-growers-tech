@@ -7654,9 +7654,9 @@ function maskAdminPhone(phone = '') {
 
 function MetricCard({ label, value }: { label: string; value: number | string }) {
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
+    <div className="min-w-0 rounded-xl border border-slate-800 bg-slate-900 p-4">
       <p className="text-sm font-bold text-slate-400">{label}</p>
-      <p className="mt-2 text-3xl font-black text-white">{value}</p>
+      <p className="mt-2 break-words text-[19px] font-bold leading-6 text-white">{value}</p>
     </div>
   );
 }
