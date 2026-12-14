@@ -17,6 +17,7 @@ import {
   getAdminAnalytics,
   listAdmins,
   listProductsByAdmin,
+  listEfruitMandiLotsReadOnly,
   listUsers,
   listVerificationRequests,
   listKycRequests,
@@ -128,7 +129,7 @@ const adminOtpVerifyLimiter = createRateLimiter({
 });
 
 export const ensureActiveAdmin = async (req, res, next) => {
-  const admin = await Admin.findById(req.user.id).select("_id name email status role adminClass accountType canManageClassIII");
+  const admin = await Admin.findById(req.user.id).select("_id name email status role adminClass accountType canManageClassIII ogmpPermissions");
 
   const validClasses = new Set(["CLASS_I", "CLASS_II", "CLASS_III"]);
   const adminClass = getAdminClass(admin);
@@ -164,12 +165,87 @@ const VERIFICATION_READ_ROLES = ADMIN_ACCESS_ROLES;
 const VERIFICATION_WRITE_ROLES = ["SUPER_ADMIN", "ADMIN", "VERIFICATION_OFFICER", "EMPLOYEE"];
 const ERP_READ_ROLES = ADMIN_ACCESS_ROLES;
 const SUPPORT_CHAT_ROLES = ["SUPER_ADMIN", "ADMIN", "SUPPORT_EXECUTIVE"];
+const OGMP_API_PERMISSION_RULES = [
+  { methods: ["GET"], path: /^\/analytics$/, any: ["menu:orchard:dashboard", "menu:efruitmandi:dashboard"] },
+  { methods: ["GET"], path: /^\/products$/, any: ["menu:orchard:inventory", "menu:orchard:master:add-product", "menu:orchard:master:add-raw-material", "menu:orchard:inventory:current-stock", "menu:orchard:billing:new-invoice", "menu:orchard:inventory:purchase-entry"] },
+  { methods: ["GET"], path: /^\/efruitmandi\/produce-lots$/, any: ["menu:efruitmandi:produce-lots"] },
+  { methods: ["POST"], path: /^\/product-images$/, any: ["menu:orchard:master:add-product", "menu:orchard:master:add-raw-material"] },
+  { methods: ["POST"], path: /^\/products$/, any: ["menu:orchard:master:add-product", "menu:orchard:master:add-raw-material"] },
+  { methods: ["PATCH"], path: /^\/products\/[^/]+$/, any: ["menu:orchard:master:add-product", "menu:orchard:master:add-raw-material", "menu:orchard:inventory:current-stock"] },
+  { methods: ["DELETE"], path: /^\/products\/[^/]+$/, any: ["menu:orchard:inventory"] },
+  { methods: ["GET"], path: /^\/admins$/, any: ["menu:usermanagement:human-resources"] },
+  { methods: ["POST"], path: /^\/admins$/, any: ["menu:usermanagement:human-resources:assign-admin-employee"] },
+  { methods: ["PATCH", "DELETE"], path: /^\/admins\//, any: ["menu:usermanagement:human-resources"] },
+  { methods: ["GET"], path: /^\/users(?:\/|$)/, any: ["menu:usermanagement:customers", "menu:usermanagement:sellers-growers-farmers", "menu:usermanagement:buyers", "menu:usermanagement:suspended-users", "menu:efruitmandi:users"] },
+  { methods: ["PATCH", "POST", "DELETE"], path: /^\/users\//, any: ["menu:usermanagement:customers", "menu:usermanagement:sellers-growers-farmers", "menu:usermanagement:buyers", "menu:usermanagement:suspended-users", "menu:efruitmandi:users"] },
+  { methods: ["GET"], path: /^\/verification-requests$/, any: ["menu:efruitmandi:og-verified"] },
+  { methods: ["PATCH", "POST"], path: /^\/verification-requests\//, any: ["menu:efruitmandi:og-verified"] },
+  { methods: ["GET"], path: /^\/(?:kyc|kyc-requests)(?:\/|$)/, any: ["menu:efruitmandi:kyc-verification"] },
+  { methods: ["PATCH", "POST"], path: /^\/kyc/, any: ["menu:efruitmandi:kyc-verification"] },
+  { methods: ["GET"], path: /^\/files\/preview$/, any: ["menu:efruitmandi:kyc-verification", "menu:efruitmandi:og-verified"] },
+  { methods: ["GET"], path: /^\/orders$/, any: ["menu:orchard:logistics-control", "menu:efruitmandi:deals", "menu:efruitmandi:invoices-chalan", "menu:efruitmandi:transactions", "menu:efruitmandi:analytics"] },
+  { methods: ["PATCH"], path: /^\/orders\//, any: ["menu:orchard:logistics-control"] },
+  { methods: ["GET"], path: /^\/quotes$/, any: ["menu:efruitmandi:offers", "menu:efruitmandi:deals"] },
+  { methods: ["GET"], path: /^\/deal-settings$/, any: ["menu:efruitmandi:settings"] },
+  { methods: ["PATCH"], path: /^\/deal-settings$/, any: ["menu:efruitmandi:settings"] },
+  { methods: ["GET"], path: /^\/mandi-commodities$/, any: ["menu:efruitmandi:settings:mandi-commodities"] },
+  { methods: ["POST"], path: /^\/mandi-commodities(?:\/sync)?$/, any: ["menu:efruitmandi:settings:mandi-commodities"] },
+  { methods: ["PATCH"], path: /^\/mandi-commodities\//, any: ["menu:efruitmandi:settings:mandi-commodities"] },
+  { methods: ["GET"], path: /^\/efruitmandi\/orders(?:\/|$)/, any: ["menu:efruitmandi:deals", "menu:efruitmandi:invoices-chalan", "menu:orchard:logistics-control:efruitmandi"] },
+  { methods: ["POST"], path: /^\/efruitmandi\/orders\//, any: ["menu:orchard:logistics-control:efruitmandi"] },
+  { methods: ["GET"], path: /^\/erp\/dashboard$/, any: ["menu:efruitmandi:dashboard"] },
+  { methods: ["GET"], path: /^\/erp\/(?:payments|settlements|commission-ledger|accounting\/ledger)$/, any: ["menu:efruitmandi:transactions", "menu:efruitmandi:analytics"] },
+  { methods: ["GET"], path: /^\/erp\/documents$/, any: ["menu:efruitmandi:invoices-chalan"] },
+  { methods: ["GET"], path: /^\/erp\/audit\/events$/, any: ["menu:system:system-settings"] },
+  { methods: ["GET"], path: /^\/erp\/notifications$/, any: ["menu:notifications:notifications"] },
+  { methods: ["GET"], path: /^\/erp\/support\//, any: ["menu:efruitmandi:support-disputes"] },
+  { methods: ["POST", "PATCH"], path: /^\/erp\/support\//, any: ["menu:efruitmandi:support-disputes"] },
+  { methods: ["GET"], path: /^\/erp\/refunds$/, any: ["menu:efruitmandi:support-disputes"] },
+  { methods: ["GET"], path: /^\/business-mail\/(?:status|sender-profiles)$/, any: ["menu:businessmail:business-mail:new-message", "menu:businessmail:business-mail:compose", "menu:businessmail:business-mail:identity-settings", "menu:businessmail:business-mail:efruitmandi", "menu:businessmail:business-mail:orchard-growers"] },
+  { methods: ["POST"], path: /^\/business-mail\/(?:preview|send)$/, any: ["menu:businessmail:business-mail:new-message", "menu:businessmail:business-mail:compose"] },
+  { methods: ["GET"], path: /^\/business-mail\/logs(?:\/[^/]+)?$/, any: ["menu:businessmail:business-mail:activity", "menu:businessmail:business-mail:sent", "menu:businessmail:business-mail:failed"] },
+  { methods: ["GET", "POST", "PATCH", "DELETE"], path: /^\/career-applications(?:\/|$)/, any: ["menu:businessmail:career-applications"] },
+];
+const hasAssignedOgmpPermission = (permissions, requiredPermission) => {
+  const granted = new Set(Array.isArray(permissions) ? permissions : []);
+  let candidate = requiredPermission;
+  while (candidate) {
+    if (granted.has(candidate)) return true;
+    const parentSeparator = candidate.lastIndexOf(":");
+    if (parentSeparator < 0) break;
+    candidate = candidate.slice(0, parentSeparator);
+  }
+  return false;
+};
+const getConfiguredOgmpPermissionRule = (req) => {
+  const basePath = String(req.baseUrl || "").replace(/^.*\/admin/i, "");
+  const routePaths = [req.path, `${basePath}${req.path}`].filter(Boolean);
+  return OGMP_API_PERMISSION_RULES.find((entry) =>
+    entry.methods.includes(req.method) && routePaths.some((routePath) => entry.path.test(routePath))
+  );
+};
+const hasConfiguredOgmpMenuAccess = (req) => {
+  const admin = req.admin;
+  if (getAdminAccountType(admin) !== "EMPLOYEE" || !Array.isArray(admin?.ogmpPermissions)) return false;
+  const rule = getConfiguredOgmpPermissionRule(req);
+  return Boolean(rule && rule.any.some((permission) => hasAssignedOgmpPermission(admin.ogmpPermissions, permission)));
+};
+const requireConfiguredOgmpMenuPermission = (req, res, next) => {
+  const admin = req.admin;
+  if (getAdminAccountType(admin) !== "EMPLOYEE" || !Array.isArray(admin?.ogmpPermissions)) return next();
+  const basePath = String(req.baseUrl || "").replace(/^.*\/admin/i, "");
+  const routePaths = [req.path, `${basePath}${req.path}`].filter(Boolean);
+  if (routePaths.includes("/profile")) return next();
+  if (hasConfiguredOgmpMenuAccess(req)) return next();
+  return res.status(403).json({ msg: "This OGMP menu has not been assigned to your account" });
+};
 const requireRoles = (...roles) => {
   const roleGuard = authorize(...roles);
   return (req, res, next) => {
     const isClassAdmin = getAdminAccountType(req.admin) === "ADMIN" &&
       ["CLASS_I", "CLASS_II", "CLASS_III"].includes(getAdminClass(req.admin));
     if (isClassAdmin) return next();
+    if (hasConfiguredOgmpMenuAccess(req)) return next();
     return roleGuard(req, res, next);
   };
 };
@@ -184,6 +260,7 @@ const adminOnly = [
   protect,
   authorize(...ADMIN_ACCESS_ROLES),
   wrapAsync(ensureActiveAdmin),
+  requireConfiguredOgmpMenuPermission,
 ];
 const adminProductImageUpload = multer({
   storage: multer.memoryStorage(),
@@ -274,6 +351,7 @@ router.get("/users/:id/verification-feedback", ...adminOnly, requireRoles(...VER
 router.delete("/users/:id", ...adminOnly, requireClassIAdmin, wrapAsync(deleteUserByAdmin));
 
 router.get("/products", ...adminOnly, requireRoles(...PRODUCT_READ_ROLES), wrapAsync(listProductsByAdmin));
+router.get("/efruitmandi/produce-lots", ...adminOnly, requireRoles(...PRODUCT_READ_ROLES), wrapAsync(listEfruitMandiLotsReadOnly));
 router.post("/product-images", ...adminOnly, requireRoles(...PRODUCT_WRITE_ROLES), adminProductImageUpload.array("images", 10), wrapAsync(uploadProductImagesByAdmin));
 router.post("/products", ...adminOnly, requireRoles(...PRODUCT_WRITE_ROLES), adminProductImageUpload.array("images", 10), wrapAsync(createProductByAdmin));
 router.patch("/products/:id", ...adminOnly, requireRoles(...PRODUCT_WRITE_ROLES), wrapAsync(updateProductByAdmin));

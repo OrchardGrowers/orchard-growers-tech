@@ -18,7 +18,8 @@ The panel is mixed-status rather than a single complete ERP:
 
 - Several views combine a ModulePlanPanel with a working data panel, including lots, quotes, and mandi commodities.
 - Some tabs render plan panels without a corresponding operational view in the current tab switch, including staff users, customers, eFruit settings, system settings, and download app.
-- Orchard units are stored in browser localStorage under orchard_units. The panel's Orchard invoice flow stores invoice records under orchard_invoices and describes them as saved locally. These records are browser-local, not shared backend records.
+- Orchard units are stored in browser localStorage under orchard_units. Orchard invoices and Sales History use browser-local orchard_invoices records; they are not shared backend records and invoice creation does not post stock deductions. Invoice numbering is separate from eFruitMandi marketplace documents. Returns/refunds are not connected to a persistent Orchard ERP workflow yet.
+- OGMP's editable product inventory reads and writes only Product records created by the admin panel. Grower-created eFruitMandi lots have a separate read-only admin feed, with CSV export and a print-to-PDF report. eFruitMandi transaction documents remain in their marketplace invoice view; its financial snapshot exports recorded payments, settlements, commission, and refunds. It cannot calculate net profit/loss without marketplace operating-cost records.
 - Business Mail, careers, logistics, KYC, and other server-backed screens still depend on API configuration, role permissions, and external integration setup. Their production availability is not implied by the UI.
 
 The panel includes Vercel SPA rewrite configuration. A hosting domain, deployed revision, external mail/payment provider availability, and live admin permissions cannot be confirmed from this repository.
@@ -35,7 +36,7 @@ Commands from this app's package manifest:
 
 ## OGMP personnel classes and permissions
 
-OGMP stores personnel category separately from the operational role or department. The category controls assignment authority; an employee's role controls the modules used for their work.
+OGMP stores personnel category separately from the operational role or department. The category controls assignment authority; an Employee's explicit OGMP menu grants control which assigned areas they can open, while their role records their work function and can still be required by protected integrations.
 
 ### Admin classes
 
@@ -52,6 +53,12 @@ Only Class I Admins approve or reject new accounts. Higher classes may restore a
 - **Class III Employees:** Temporary or daily-wage staff working under Class I or Class II Employees.
 
 Employees cannot assign Admin or Employee accounts. Their operational role determines their available work modules. Unit or branch-specific data access, including scoping a unit head to that branch's Inventory and Billing records, is planned for a later phase.
+
+### OGMP menu authorization
+
+The Assign Admin/Employee form can store an explicit list of OGMP menu and submenu grants on Employee accounts. Selecting a main section grants its submenus; selecting individual entries exposes only those entries in navigation. The same grants are checked by mapped admin API routes. Business Mail operations also retain their existing role and sender-access checks. Existing Employee accounts without a saved list continue to use their operational role's existing access rules. Admin accounts continue to use their Admin Class hierarchy rather than menu grants.
+
+The API denies unmapped operations to Employees with an explicit menu list. Admins remain subject to the class-based account assignment, approval, suspension, termination, and deletion rules above. Unit or branch scoping is still planned for a later phase.
 
 ### Module access boundary
 

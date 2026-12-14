@@ -329,6 +329,7 @@ const safeAdmin = (admin) => ({
   role: admin.role,
   roleLabel: getAdminRoleLabel(admin),
   adminClass: getInternalAdminClass(admin),
+  ...(Array.isArray(admin.ogmpPermissions) ? { ogmpPermissions: admin.ogmpPermissions } : {}),
   status: admin.status,
   createdAt: admin.createdAt,
   approvedBy: admin.approvedBy,
@@ -1397,6 +1398,20 @@ export const createAdmin = async (req, res) => {
   const accountType = ["ADMIN", "EMPLOYEE"].includes(requestedAccountType)
     ? requestedAccountType
     : role === "EMPLOYEE" ? "EMPLOYEE" : "ADMIN";
+  const rawOgmpPermissions = req.body.ogmpPermissions;
+  const permissionPattern = /^menu:(orchard|orchardai|efruitmandi|usermanagement|notifications|businessmail|system|download):[a-z0-9-]+(?::[a-z0-9-]+)?$/;
+  if (rawOgmpPermissions !== undefined && !Array.isArray(rawOgmpPermissions)) {
+    return res.status(400).json({ msg: "OGMP permissions must be a list" });
+  }
+  const ogmpPermissions = Array.isArray(rawOgmpPermissions)
+    ? [...new Set(rawOgmpPermissions.map((permission) => String(permission || "").trim()).filter(Boolean))]
+    : undefined;
+  if (ogmpPermissions?.length > 300 || ogmpPermissions?.some((permission) => !permissionPattern.test(permission))) {
+    return res.status(400).json({ msg: "One or more OGMP permissions are invalid" });
+  }
+  if (accountType === "ADMIN" && ogmpPermissions?.length) {
+    return res.status(400).json({ msg: "Admin access is controlled by the Admin Class" });
+  }
   const adminClass = normalizeInternalAdminClass(req.body.adminClass) || ROLE_INTERNAL_CLASS[role] || "CLASS_III";
   const status = String(req.body.status || "PENDING").trim().toUpperCase();
 
@@ -1448,6 +1463,7 @@ export const createAdmin = async (req, res) => {
     accountType,
     role,
     adminClass,
+    ...(accountType === "EMPLOYEE" && ogmpPermissions !== undefined ? { ogmpPermissions } : {}),
     status,
     hasPassword: false,
     mustSetPassword: true,
@@ -2028,7 +2044,7 @@ const normalizeProductAdminPayload = (body = {}) => {
 export const listProductsByAdmin = async (req, res) => {
   if (!requireAdmin(req, res)) return;
 
-  const products = await Product.find()
+  const products = await Product.find({ createdSource: "admin-panel" })
     .populate("createdBy", "name orchardName businessName role")
     .sort({ createdAt: -1 })
     .lean();
@@ -2051,6 +2067,31 @@ export const listProductsByAdmin = async (req, res) => {
   }, { product, viewer: req.user })));
 };
 
+export const listEfruitMandiLotsReadOnly = async (req, res) => {
+  if (!requireAdmin(req, res)) return;
+
+  const products = await Product.find({ createdSource: "grower" })
+    .populate("createdBy", "name orchardName businessName role")
+    .sort({ createdAt: -1 })
+    .lean();
+  const productIds = products.map((product) => product._id);
+  const scans = await ScanRecord.find({ fruitLotId: { $in: productIds }, status: { $ne: "SUPERSEDED" } })
+    .select("scanId fruitLotId image.secureUrl image.thumbnailUrl image.processed.thumbnailUrl analysis createdAt")
+    .lean();
+  const scansByProduct = scans.reduce((groups, scan) => {
+    const key = String(scan.fruitLotId || "");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(scan);
+    return groups;
+  }, new Map());
+
+  res.set("Cache-Control", "no-store");
+  res.json(products.map((product) => sanitizeLotPricing({
+    ...product,
+    fruitScanningReport: buildFruitScanningReport(scansByProduct.get(String(product._id)) || []),
+  }, { product, viewer: req.user })));
+};
+
 export const uploadProductImagesByAdmin = async (req, res) => {
   if (!requireAdmin(req, res)) return;
 
@@ -2059,8 +2100,7 @@ export const uploadProductImagesByAdmin = async (req, res) => {
     return res.status(400).json({ msg: "Select at least one product image" });
   }
 
-  const platform = req.body?.platform || req.query?.platform || "orchardgrowers";
-  const uploadedImages = await uploadAdminProductImages(imageFiles, platform);
+  const uploadedImages = await uploadAdminProductImages(imageFiles, "orchardgrowers");
   const files = uploadedImages.map((image) => ({
     url: image.secure_url,
     secure_url: image.secure_url,
@@ -2082,7 +2122,13 @@ export const uploadProductImagesByAdmin = async (req, res) => {
 export const createProductByAdmin = async (req, res) => {
   if (!requireAdmin(req, res)) return;
 
+  const requestedPlatform = String(req.body?.platform || "orchardgrowers").trim().toLowerCase();
+  if (requestedPlatform !== "orchardgrowers") {
+    return res.status(403).json({ msg: "OGMP can create inventory only for Orchard Growers" });
+  }
+
   const payload = normalizeProductAdminPayload(req.body);
+  delete payload.platform;
   const isRawMaterial = payload.inventoryType === "raw_material";
   const category = String(payload.productCategory || payload.fruitName || "").trim();
   const price = Number(payload.basePrice || 0);
@@ -2143,7 +2189,7 @@ export const createProductByAdmin = async (req, res) => {
     return res.status(400).json({ msg: "Invalid product status" });
   }
 
-  const uploadedImages = await uploadAdminProductImages(imageFiles, payload.platform);
+  const uploadedImages = await uploadAdminProductImages(imageFiles, "orchardgrowers");
   const uploadedUrls = uploadedImages.map((image) => image.secure_url);
   const uploadedPublicIds = uploadedImages.map((image) => image.publicId);
   const packWeights = calculatePackWeights(payload);
@@ -2190,6 +2236,7 @@ export const updateProductByAdmin = async (req, res) => {
   if (!requireAdmin(req, res)) return;
 
   const payload = normalizeProductAdminPayload(req.body);
+  delete payload.platform;
   if (payload.title) {
     payload.slug = createProductSlug(payload.title);
   }
@@ -2239,7 +2286,11 @@ export const updateProductByAdmin = async (req, res) => {
     Object.assign(payload, calculatePackWeights(payload));
   }
 
-  const product = await Product.findByIdAndUpdate(req.params.id, payload, { new: true });
+  const product = await Product.findOneAndUpdate(
+    { _id: req.params.id, createdSource: "admin-panel" },
+    payload,
+    { new: true }
+  );
   if (!product) return res.status(404).json({ msg: "Product not found" });
 
   res.json(product);
@@ -2248,7 +2299,7 @@ export const updateProductByAdmin = async (req, res) => {
 export const deleteProductByAdmin = async (req, res) => {
   if (!requireAdmin(req, res)) return;
 
-  const product = await Product.findById(req.params.id);
+  const product = await Product.findOne({ _id: req.params.id, createdSource: "admin-panel" });
   if (!product) return res.status(404).json({ msg: "Product not found" });
 
   await product.deleteOne();

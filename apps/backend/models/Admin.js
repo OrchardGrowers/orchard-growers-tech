@@ -56,6 +56,10 @@ const adminSchema = new mongoose.Schema({
     type: String,
     enum: ["ADMIN", "EMPLOYEE"],
   },
+  ogmpPermissions: {
+    type: [{ type: String, trim: true }],
+    default: undefined,
+  },
   businessMailAccess: {
     enabled: {
       type: Boolean,

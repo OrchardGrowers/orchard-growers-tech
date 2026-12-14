@@ -140,6 +140,7 @@ type Admin = {
   role: AdminRole;
   roleLabel?: string;
   adminClass?: AdminClass;
+  ogmpPermissions?: string[];
 };
 
 type Review = {
@@ -319,6 +320,7 @@ type AdminPlatform = 'main' | 'orchard' | 'orchardAi' | 'efruitmandi' | 'userMan
 type AdminThemeMode = 'light' | 'dark' | 'system';
 type AdminTab =
   | 'dashboard'
+  | 'orchardDashboard'
   | 'master'
   | 'inventory'
   | 'productAdmin'
@@ -714,6 +716,18 @@ type AdminErpData = {
   tickets: AdminErpTicket[];
   refunds: AdminErpRefund[];
 };
+const deDuplicateErpOrders = <T extends { sourceOrder?: string; persisted?: boolean; id?: string; _id?: string },>(records: T[]) => {
+  const persistedOrderIds = new Set(records.filter((item) => item.persisted).map((item) => item.sourceOrder).filter(Boolean));
+  const seen = new Set<string>();
+  return records.filter((item) => {
+    if (!item.persisted && item.sourceOrder && persistedOrderIds.has(item.sourceOrder)) return false;
+    const key = item.id || item._id;
+    if (!key || !item.persisted) return true;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
 type MandiCommodity = {
   _id: string;
   commodity: string;
@@ -778,6 +792,7 @@ type AdminAccount = {
   adminClass?: AdminClass;
   role?: AdminRole;
   roleLabel?: string;
+  ogmpPermissions?: string[];
   status?: AdminStatus;
   createdAt?: string;
   approvedBy?: { name?: string; email?: string } | string;
@@ -1084,6 +1099,7 @@ const defaultOrchardModulePages: Partial<Record<AdminTab, string>> = {
 
 const adminRoutePaths: Record<AdminTab, string> = {
   dashboard: '/dashboard',
+  orchardDashboard: '/orchard/dashboard',
   master: '/orchard/master',
   inventory: '/orchard/inventory',
   productAdmin: '/orchard/products',
@@ -1131,6 +1147,7 @@ const adminRoutePaths: Record<AdminTab, string> = {
 
 const adminTabPlatforms: Record<AdminTab, AdminPlatform> = {
   dashboard: 'main',
+  orchardDashboard: 'orchard',
   master: 'orchard',
   inventory: 'orchard',
   productAdmin: 'orchard',
@@ -1179,6 +1196,7 @@ const adminTabPlatforms: Record<AdminTab, AdminPlatform> = {
 const platformTabs: Record<AdminPlatform, AdminTabButton[]> = {
   main: [{ id: 'dashboard', label: 'Dashboard' }],
   orchard: [
+    { id: 'orchardDashboard', label: 'Dashboard' },
     { id: 'master', label: 'Master' },
     { id: 'inventory', label: 'Inventory' },
     { id: 'billing', label: 'Billing' },
@@ -1278,11 +1296,11 @@ const adminRolePermissions: Record<AdminRole, AdminTab[]> = {
   SUPER_ADMIN: allAdminTabs,
   ADMIN: allAdminTabs.filter((tab) => tab !== 'systemSettings'),
   EMPLOYEE: allAdminTabs.filter((tab) => tab !== 'systemSettings' && tab !== 'businessMail' && tab !== 'careerApplications' && tab !== 'orchardAiOgAgent' && tab !== 'adminUsers'),
-  UNIT_MANAGER: ['dashboard', 'master', 'inventory', 'productAdmin', 'billing', 'sales', 'logistics', 'unitsOutlets', 'expenses', 'reports', 'orchardSettings', 'notifications', 'downloadApp'],
-  INVENTORY_MANAGER: ['dashboard', 'master', 'inventory', 'productAdmin', 'purchase', 'reports', 'notifications', 'downloadApp'],
-  SALES_EXECUTIVE: ['dashboard', 'billing', 'sales', 'logistics', 'customers', 'reports', 'notifications', 'businessMail', 'orchardAiOgAgent', 'downloadApp'],
-  PURCHASE_MANAGER: ['dashboard', 'master', 'inventory', 'purchase', 'reports', 'notifications', 'downloadApp'],
-  FINANCE_MANAGER: ['dashboard', 'billing', 'expenses', 'financials', 'transactions', 'efruitInvoices', 'reports', 'analytics', 'notifications', 'downloadApp'],
+  UNIT_MANAGER: ['dashboard', 'orchardDashboard', 'master', 'inventory', 'productAdmin', 'billing', 'sales', 'logistics', 'unitsOutlets', 'expenses', 'reports', 'orchardSettings', 'notifications', 'downloadApp'],
+  INVENTORY_MANAGER: ['dashboard', 'orchardDashboard', 'master', 'inventory', 'productAdmin', 'purchase', 'reports', 'notifications', 'downloadApp'],
+  SALES_EXECUTIVE: ['dashboard', 'orchardDashboard', 'billing', 'sales', 'logistics', 'customers', 'reports', 'notifications', 'businessMail', 'orchardAiOgAgent', 'downloadApp'],
+  PURCHASE_MANAGER: ['dashboard', 'orchardDashboard', 'master', 'inventory', 'purchase', 'reports', 'notifications', 'downloadApp'],
+  FINANCE_MANAGER: ['dashboard', 'orchardDashboard', 'billing', 'expenses', 'financials', 'transactions', 'efruitInvoices', 'reports', 'analytics', 'notifications', 'downloadApp'],
   VERIFICATION_OFFICER: ['dashboard', 'efruitDashboard', 'users', 'kyc', 'ogVerified', 'produceLots', 'efruitInvoices', 'sellers', 'buyers', 'suspendedUsers', 'notifications', 'downloadApp'],
   SUPPORT_EXECUTIVE: ['dashboard', 'users', 'customers', 'sellers', 'buyers', 'supportDisputes', 'efruitInvoices', 'suspendedUsers', 'notifications', 'businessMail', 'orchardAiOgAgent', 'downloadApp'],
   VIEWER: ['dashboard', 'reports', 'efruitDashboard', 'efruitInvoices', 'analytics', 'notifications', 'downloadApp'],
@@ -1354,16 +1372,16 @@ const modulePlans: Partial<Record<AdminTab, ModulePlan>> = {
   },
   billing: {
     title: 'Billing',
-    text: 'Single invoice sequence for online and offline sales. Offline invoices reduce stock and online orders enter billing history automatically.',
+    text: 'Create manual Orchard Growers invoices from OGMP-managed products, calculate line totals, discounts, and GST, then print or save a copy.',
     pages: ['New Invoice', 'Sales History', 'Returns / Refunds'],
     fields: ['Customer', 'Address', 'GST No.', 'Products', 'Quantity', 'Discount', 'Tax', 'Payment Method', 'Notes'],
-    rules: ['Invoice format: OG/2026/0000001', 'Online and offline sales share one sequence.', 'Save invoice reduces aggregated live stock.'],
+    rules: ['Invoice format: OG/YYYY/0000001', 'Invoice numbering and history are stored in this browser.', 'Saving an invoice does not post stock or return/refund adjustments to the server.'],
   },
   sales: {
     title: 'Sales History',
-    text: 'Review Orchard Growers online orders and offline invoice history with shared invoice numbering and stock deductions.',
-    pages: ['Online Orders', 'Offline Sales', 'GST Invoice', 'Payment Received', 'Refund / Cancellation', 'Dispatch / Delivery Status'],
-    fields: ['Customer', 'Product', 'Quantity', 'Unit Price', 'Discount', 'GST / Tax', 'Total Amount', 'Payment Mode', 'Unit / Outlet', 'Stock Deduction', 'Invoice PDF'],
+    text: 'Review manual Orchard Growers invoices saved in this browser, export the history, and print or save invoice copies as PDF.',
+    pages: ['Local invoice history', 'CSV export', 'Invoice PDF'],
+    fields: ['Customer', 'Product', 'Quantity', 'Unit Price', 'Discount', 'GST / Tax', 'Total Amount', 'Payment Mode', 'Invoice PDF'],
   },
   unitsOutlets: {
     title: 'Units / Outlets',
@@ -1565,10 +1583,15 @@ function App() {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [adminUsers, setAdminUsers] = useState<AdminAccount[]>([]);
   const [products, setProducts] = useState<AdminProduct[]>([]);
+  const [efruitProducts, setEfruitProducts] = useState<AdminProduct[]>([]);
   const [quotes, setQuotes] = useState<AdminQuote[]>([]);
   const [mandiCommodities, setMandiCommodities] = useState<MandiCommodity[]>([]);
   const [erpData, setErpData] = useState<AdminErpData>(emptyAdminErpData);
   const [supportPanelAction, setSupportPanelAction] = useState<SupportPanelAction>('allChats');
+  const [orchardDashboardScope, setOrchardDashboardScope] = useState<OrchardFinanceScope>('overall');
+  const [orchardDashboardRange, setOrchardDashboardRange] = useState<OrchardFinanceRange>('lifetime');
+  const [orchardDashboardChart, setOrchardDashboardChart] = useState<OrchardFinanceChart>('line');
+  const [orchardDashboardAggregation, setOrchardDashboardAggregation] = useState<OrchardFinanceAggregation>('auto');
   const [loading, setLoading] = useState(false);
   const [viewingFile, setViewingFile] = useState<UploadedFile | null>(null);
   const [adminSearch, setAdminSearch] = useState('');
@@ -1611,8 +1634,22 @@ function App() {
   const adminPermissionRole: AdminRole = currentAdminAccountType === 'ADMIN' && currentAdminClass
     ? 'ADMIN'
     : adminRole;
-  const defaultAllowedTab = getDefaultAdminTab(adminPermissionRole, currentAdminClass);
-  const activeTab = canAccessAdminTab(adminPermissionRole, routeTab, currentAdminClass) ? routeTab : defaultAllowedTab;
+  const currentOgmpPermissions = Array.isArray(admin?.ogmpPermissions) ? admin.ogmpPermissions : undefined;
+  const allOgmpMenuGroups = useMemo(() => getSidebarGroups({}, () => undefined, 'ADMIN', 'CLASS_I'), []);
+  const canViewEfruitFinance = currentAdminAccountType === 'ADMIN' || !currentOgmpPermissions ||
+    (['transactions', 'analytics', 'efruitInvoices', 'deals'] as AdminTab[])
+      .some((efruitTab) => hasOgmpPermissionForTab(efruitTab, currentOgmpPermissions, allOgmpMenuGroups));
+  useEffect(() => {
+    if (!canViewEfruitFinance) setOrchardDashboardScope('orchard');
+  }, [canViewEfruitFinance]);
+  const canAccessCurrentAdminTab = (tab: AdminTab) =>
+    currentOgmpPermissions
+      ? hasOgmpPermissionForTab(tab, currentOgmpPermissions, allOgmpMenuGroups)
+      : canAccessAdminTab(adminPermissionRole, tab, currentAdminClass);
+  const defaultAllowedTab = currentOgmpPermissions
+    ? allAdminTabs.find(canAccessCurrentAdminTab) || 'dashboard'
+    : getDefaultAdminTab(adminPermissionRole, currentAdminClass);
+  const activeTab = canAccessCurrentAdminTab(routeTab) ? routeTab : defaultAllowedTab;
   const activePlatform = adminTabPlatforms[activeTab];
   const effectiveTheme = themeMode === 'system' ? (systemPrefersDark ? 'dark' : 'light') : themeMode;
   const previousSidebarPlatformRef = useRef(activePlatform);
@@ -1623,6 +1660,23 @@ function App() {
     setExpandedSidebarGroupKey(activePlatform);
     setExpandedSidebarKey(undefined);
   }, [activePlatform]);
+
+  useEffect(() => {
+    if (!currentOgmpPermissions) return;
+    setOrchardModulePages((current) => {
+      let changed = false;
+      const next = { ...current };
+      (Object.keys(defaultOrchardModulePages) as AdminTab[]).forEach((moduleTab) => {
+        const configuredDefault = defaultOrchardModulePages[moduleTab];
+        const selectedPage = getOgmpDefaultModulePage(moduleTab, currentOgmpPermissions, allOgmpMenuGroups);
+        if (selectedPage && next[moduleTab] === configuredDefault && selectedPage !== configuredDefault) {
+          next[moduleTab] = selectedPage;
+          changed = true;
+        }
+      });
+      return changed ? next : current;
+    });
+  }, [currentOgmpPermissions, allOgmpMenuGroups]);
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -2118,7 +2172,7 @@ function App() {
     setLoading(true);
     setMessage('');
     try {
-      const [kycRes, verificationRes, ordersRes, usersRes, productsRes, adminsRes, quotesRes, mandiCommodityRes] = await Promise.all([
+      const [kycRes, verificationRes, ordersRes, usersRes, productsRes, adminsRes, quotesRes, mandiCommodityRes, efruitLotsRes] = await Promise.all([
         fetch(`${API_BASE}/admin/kyc-requests`, { headers: authHeaders }),
         fetch(`${API_BASE}/admin/verification-requests`, { headers: authHeaders }),
         fetch(`${API_BASE}/admin/orders`, { headers: authHeaders }),
@@ -2127,14 +2181,15 @@ function App() {
         fetch(`${API_BASE}/admin/admins`, { headers: authHeaders, cache: 'no-store' }),
         fetch(`${API_BASE}/admin/quotes`, { headers: authHeaders }),
         fetch(`${API_BASE}/admin/mandi-commodities`, { headers: authHeaders }),
+        fetch(`${API_BASE}/admin/efruitmandi/produce-lots`, { headers: authHeaders }),
       ]);
 
-      if ([kycRes, verificationRes, ordersRes, usersRes, productsRes, adminsRes, quotesRes, mandiCommodityRes].some((res) => [401, 403].includes(res.status))) {
+      if ([kycRes, verificationRes, ordersRes, usersRes, productsRes, adminsRes, quotesRes, mandiCommodityRes, efruitLotsRes].some((res) => res.status === 401)) {
         clearAdminSession('Admin session expired or access was revoked. Please log in again.');
         return;
       }
 
-      const [kycData, verificationData, ordersData, usersData, productsData, adminsData, quotesData, mandiCommodityData] = await Promise.all([
+      const [kycData, verificationData, ordersData, usersData, productsData, adminsData, quotesData, mandiCommodityData, efruitLotsData] = await Promise.all([
         readResponseJson(kycRes),
         readResponseJson(verificationRes),
         readResponseJson(ordersRes),
@@ -2143,30 +2198,33 @@ function App() {
         readResponseJson(adminsRes),
         readResponseJson(quotesRes),
         readResponseJson(mandiCommodityRes),
+        readResponseJson(efruitLotsRes),
       ]);
-      if (!kycRes.ok) throw new Error(kycData.msg || 'Could not load KYC requests');
-      if (!verificationRes.ok) {
+      if (!kycRes.ok && kycRes.status !== 403) throw new Error(kycData.msg || 'Could not load KYC requests');
+      if (!verificationRes.ok && verificationRes.status !== 403) {
         throw new Error(verificationData.msg || 'Could not load verification requests');
       }
-      if (!ordersRes.ok) throw new Error(ordersData.msg || 'Could not load orders');
-      if (!usersRes.ok) throw new Error(usersData.msg || 'Could not load users');
-      if (!productsRes.ok) throw new Error(productsData.msg || 'Could not load products');
-      if (!adminsRes.ok) throw new Error(adminsData.msg || 'Could not load admin users');
-      if (!quotesRes.ok) throw new Error(quotesData.msg || 'Could not load offers');
-      if (!mandiCommodityRes.ok) throw new Error(mandiCommodityData.msg || 'Could not load mandi commodities');
+      if (!ordersRes.ok && ordersRes.status !== 403) throw new Error(ordersData.msg || 'Could not load orders');
+      if (!usersRes.ok && usersRes.status !== 403) throw new Error(usersData.msg || 'Could not load users');
+      if (!productsRes.ok && productsRes.status !== 403) throw new Error(productsData.msg || 'Could not load products');
+      if (!adminsRes.ok && adminsRes.status !== 403) throw new Error(adminsData.msg || 'Could not load admin users');
+      if (!quotesRes.ok && quotesRes.status !== 403) throw new Error(quotesData.msg || 'Could not load offers');
+      if (!mandiCommodityRes.ok && mandiCommodityRes.status !== 403) throw new Error(mandiCommodityData.msg || 'Could not load mandi commodities');
+      if (!efruitLotsRes.ok && efruitLotsRes.status !== 403) throw new Error(efruitLotsData.msg || 'Could not load eFruitMandi lots');
       setKycRequests(Array.isArray(kycData) ? kycData.filter(isSubmittedKycRequest) : []);
-      setVerificationRequests(verificationData || []);
-      setOrders(ordersData || []);
-      setUsers(usersData || []);
-      setProducts(productsData || []);
-      setAdminUsers(adminsData || []);
-      setQuotes(quotesData.quotes || []);
+      setVerificationRequests(Array.isArray(verificationData) ? verificationData : []);
+      setOrders(Array.isArray(ordersData) ? ordersData : []);
+      setUsers(Array.isArray(usersData) ? usersData : []);
+      setProducts(Array.isArray(productsData) ? productsData : []);
+      setEfruitProducts(Array.isArray(efruitLotsData) ? efruitLotsData : []);
+      setAdminUsers(Array.isArray(adminsData) ? adminsData : []);
+      setQuotes(Array.isArray(quotesData?.quotes) ? quotesData.quotes : []);
       setMandiCommodities(mandiCommodityData.commodities || []);
 
       const loadOptionalErpJson = async <T,>(path: string, fallback: T): Promise<T> => {
         try {
           const response = await fetch(`${API_BASE}${path}`, { headers: authHeaders });
-          if ([401, 403].includes(response.status)) {
+          if (response.status === 401) {
             throw new Error('ERP_ADMIN_UNAUTHORIZED');
           }
           if (!response.ok) return fallback;
@@ -2193,15 +2251,15 @@ function App() {
           erpRefundsData,
         ] = await Promise.all([
           loadOptionalErpJson<{ success?: boolean } & AdminErpDashboard>('/admin/erp/dashboard', { success: false }),
-          loadOptionalErpJson<{ payments?: AdminErpPayment[] }>('/admin/erp/payments?limit=100', { payments: [] }),
-          loadOptionalErpJson<{ settlements?: AdminErpSettlement[] }>('/admin/erp/settlements?limit=100', { settlements: [] }),
-          loadOptionalErpJson<{ commissions?: AdminErpCommission[] }>('/admin/erp/commission-ledger?limit=100', { commissions: [] }),
+          loadOptionalErpJson<{ payments?: AdminErpPayment[] }>('/admin/erp/payments?limit=500', { payments: [] }),
+          loadOptionalErpJson<{ settlements?: AdminErpSettlement[] }>('/admin/erp/settlements?limit=500', { settlements: [] }),
+          loadOptionalErpJson<{ commissions?: AdminErpCommission[] }>('/admin/erp/commission-ledger?limit=500', { commissions: [] }),
           loadOptionalErpJson<{ documents?: AdminErpDocument[] }>('/admin/erp/documents?limit=100', { documents: [] }),
           loadOptionalErpJson<{ ledgerEntries?: AdminErpLedgerEntry[] }>('/admin/erp/accounting/ledger?limit=100', { ledgerEntries: [] }),
           loadOptionalErpJson<{ auditEvents?: AdminErpAuditEvent[] }>('/admin/erp/audit/events?limit=100', { auditEvents: [] }),
           loadOptionalErpJson<{ notifications?: AdminErpNotification[] }>('/admin/erp/notifications?limit=100', { notifications: [] }),
           loadOptionalErpJson<{ tickets?: AdminErpTicket[] }>('/admin/erp/support/tickets?limit=100', { tickets: [] }),
-          loadOptionalErpJson<{ refunds?: AdminErpRefund[] }>('/admin/erp/refunds?limit=100', { refunds: [] }),
+          loadOptionalErpJson<{ refunds?: AdminErpRefund[] }>('/admin/erp/refunds?limit=500', { refunds: [] }),
         ]);
 
         setErpData({
@@ -2631,7 +2689,7 @@ function App() {
     loadRequests();
   };
 
-  const createManagedAdmin = async (payload: { name: string; designation: string; employeeId: string; email: string; phone: string; accountType: 'ADMIN' | 'EMPLOYEE'; adminClass: string; role: string; status: string }) => {
+  const createManagedAdmin = async (payload: { name: string; designation: string; employeeId: string; email: string; phone: string; accountType: 'ADMIN' | 'EMPLOYEE'; adminClass: string; role: string; status: string; ogmpPermissions: string[] }) => {
     if (!confirmTwice(`create ${payload.accountType === 'EMPLOYEE' ? 'employee' : 'admin'} account ${payload.email}`)) return;
     const res = await fetch(`${API_BASE}/admin/admins`, {
       method: 'POST',
@@ -3028,16 +3086,28 @@ function App() {
     notifications: notificationCount,
   };
   const tabs = platformTabs[activePlatform]
-    .filter((tab) => canAccessAdminTab(adminPermissionRole, tab.id, currentAdminClass))
+    .filter((tab) => canAccessCurrentAdminTab(tab.id))
     .map((tab) => ({
       ...tab,
       count: countByTab[tab.id],
     }));
   const actionTab = tabs.find((tab) => tab.id === activeTab);
+  const actionAreaTitle: Record<AdminPlatform, string> = {
+    main: 'Global Dashboard',
+    orchard: 'Orchard Growers',
+    orchardAi: 'OG Brain',
+    efruitmandi: 'eFruitMandi',
+    userManagement: 'Administrations',
+    notifications: 'Notifications',
+    businessMail: 'Business Mail',
+    system: 'System Settings',
+    download: 'Download App',
+    logout: 'Logout',
+  };
   const actionTabs = [
     {
       id: activeTab,
-      label: activeTab === 'logistics' ? 'Logistics Control' : actionTab?.label || getAdminTabTitle(activeTab, activePlatform),
+      label: activeTab === 'logistics' ? 'Logistics Control' : activeTab === 'dashboard' ? 'Dashboard' : actionTab?.label || getAdminTabTitle(activeTab, activePlatform),
       count: countByTab[activeTab],
     },
   ];
@@ -3052,7 +3122,7 @@ function App() {
   const searchedProducts = filterProducts(products, adminSearch);
   const searchedUsers = filterUsers(users, adminSearch);
   const searchedMandiCommodities = filterMandiCommodities(mandiCommodities, adminSearch);
-  const sidebarGroups = getSidebarGroups(countByTab, logout, adminPermissionRole, currentAdminClass);
+  const sidebarGroups = getSidebarGroups(countByTab, logout, adminPermissionRole, currentAdminClass, currentOgmpPermissions);
   const activeSidebarGroup = sidebarGroups.find((group) => group.platform === activePlatform);
   const activeSidebarItem = activeSidebarGroup?.items.find((item) =>
     item.children?.some((child) => isSidebarChildActive(item, child, activeTab, orchardModulePages))
@@ -3071,15 +3141,17 @@ function App() {
     setExpandedSidebarKey(visibleExpandedSidebarKey === key ? null : key);
   };
   const getOrchardModulePage = (moduleTab: AdminTab) =>
-    orchardModulePages[moduleTab] || defaultOrchardModulePages[moduleTab] || '';
+    orchardModulePages[moduleTab] ||
+    (currentOgmpPermissions ? getOgmpDefaultModulePage(moduleTab, currentOgmpPermissions, allOgmpMenuGroups) : undefined) ||
+    defaultOrchardModulePages[moduleTab] || '';
   const getLastTabForPlatform = (platform: AdminPlatform) => {
     const lastTab = lastPlatformTabs[platform];
-    if (lastTab && canAccessAdminTab(adminPermissionRole, lastTab, currentAdminClass)) return lastTab;
+    if (lastTab && canAccessCurrentAdminTab(lastTab)) return lastTab;
     return getDefaultTabForPlatform(platform, adminPermissionRole, currentAdminClass);
   };
   const openTab = (
     tab: AdminTab,
-    options?: { childLabel?: string; parentTab?: AdminTab }
+    options?: { childLabel?: string; parentTab?: AdminTab; collapseMenu?: boolean }
   ) => {
     const nextTab = tab;
 
@@ -3090,13 +3162,13 @@ function App() {
       }));
     }
 
-    if (!canAccessAdminTab(adminPermissionRole, nextTab, currentAdminClass)) {
+    if (!canAccessCurrentAdminTab(nextTab)) {
       setMessage('Access denied for your role.');
       navigate(adminRoutePaths[defaultAllowedTab], { replace: true });
       return;
     }
 
-    setExpandedSidebarGroupKey(adminTabPlatforms[nextTab]);
+    setExpandedSidebarGroupKey(options?.collapseMenu ? null : adminTabPlatforms[nextTab]);
     setExpandedSidebarKey(undefined);
     navigate(adminRoutePaths[nextTab]);
   };
@@ -3114,6 +3186,17 @@ function App() {
           onOpenTab={openTab}
         />
       );
+    }
+
+    if (tab === 'orchardDashboard') {
+      return <OrchardGrowersDashboardPanel
+        erpData={erpData}
+        canViewEfruit={canViewEfruitFinance}
+        scope={orchardDashboardScope}
+        range={orchardDashboardRange}
+        chartType={orchardDashboardChart}
+        aggregation={orchardDashboardAggregation}
+      />;
     }
 
     if (tab === 'master') {
@@ -3172,21 +3255,13 @@ function App() {
     if (tab === 'billing') {
       return (
         <BillingPanel
-          plan={modulePlans.billing}
-          orders={orders}
           products={searchedProducts}
-          onOpenTab={openTab}
           activePage={getOrchardModulePage('billing')}
         />
       );
     }
     if (tab === 'sales') {
-      return (
-        <section className="space-y-4">
-          <ModulePlanPanel plan={modulePlans.sales} />
-          <OrdersPanel orders={orders} />
-        </section>
-      );
+      return <BillingPanel products={searchedProducts} activePage="Sales History" />;
     }
     if (tab === 'unitsOutlets') {
       return <CreateUnitPanel />;
@@ -3201,9 +3276,13 @@ function App() {
       return <OrchardSubOptionPanel module="orchardSettings" activePage={getOrchardModulePage('orchardSettings')} />;
     }
     if (tab === 'financials') {
+      if (getOrchardModulePage('financials') === 'Expenses') return <OrchardExpenseEntryPanel />;
       return <OrchardSubOptionPanel module="financials" activePage={getOrchardModulePage('financials')} />;
     }
-    if (['expenses', 'reports'].includes(tab)) {
+    if (tab === 'expenses') {
+      return <OrchardExpenseEntryPanel />;
+    }
+    if (tab === 'reports') {
       return <OrchardSubOptionPanel module={tab as AdminTab} activePage={getOrchardModulePage(tab as AdminTab) || getAdminTabTitle(tab as AdminTab, activePlatform)} />;
     }
     if (tab === 'efruitDashboard') {
@@ -3215,7 +3294,7 @@ function App() {
             pendingVerificationCount={pendingVerificationCount}
             approvedKycCount={approvedKycCount}
             approvedVerificationCount={approvedVerificationCount}
-            productCount={products.length}
+            productCount={efruitProducts.length}
             userCount={users.length}
             onOpenTab={openTab}
           />
@@ -3287,7 +3366,7 @@ function App() {
       return (
         <section className="space-y-4">
           <ModulePlanPanel plan={modulePlans.produceLots} />
-          <EfruitMandiLotsPanel products={searchedProducts} onViewFile={setViewingFile} />
+          <EfruitMandiLotsPanel products={efruitProducts} onViewFile={setViewingFile} />
         </section>
       );
     }
@@ -3620,10 +3699,10 @@ function App() {
             onToggleGroup={toggleSidebarGroup}
             onToggleItem={toggleSidebarItem}
             onChange={(platform) => {
-              openTab(getLastTabForPlatform(platform));
+              openTab(getLastTabForPlatform(platform), { collapseMenu: false });
             }}
             onOpenTab={(platform, tab, childLabel, parentTab) => {
-              openTab(tab, { childLabel, parentTab });
+              openTab(tab, { childLabel, parentTab, collapseMenu: tab === 'orchardDashboard' });
             }}
           />
 
@@ -3639,7 +3718,20 @@ function App() {
             <AdminButtonTabs
               tabs={actionTabs}
               activeTab={activeTab}
-              onChange={openTab}
+              onChange={(tab) => openTab(tab, { collapseMenu: tab === 'orchardDashboard' })}
+              heading={actionAreaTitle[activePlatform]}
+              actionContent={activeTab === 'orchardDashboard' ? <OrchardDashboardActionControls
+                canViewEfruit={canViewEfruitFinance}
+                scope={orchardDashboardScope}
+                onScopeChange={setOrchardDashboardScope}
+                range={orchardDashboardRange}
+                onRangeChange={setOrchardDashboardRange}
+                chartType={orchardDashboardChart}
+                onChartTypeChange={setOrchardDashboardChart}
+                aggregation={orchardDashboardAggregation}
+                onAggregationChange={setOrchardDashboardAggregation}
+                onRefresh={loadRequests}
+              /> : undefined}
               actionButtons={activeTab === 'adminUsers' ? adminUserActionButtons : activeTab === 'supportDisputes' ? supportPanelActions : undefined}
               activeAction={activeTab === 'adminUsers' ? getOrchardModulePage('adminUsers') : supportPanelAction}
               onAction={(action) => {
@@ -3670,7 +3762,7 @@ function App() {
                     key={tab}
                     path={path}
                     element={
-                      canAccessAdminTab(adminPermissionRole, tab, currentAdminClass)
+                      canAccessCurrentAdminTab(tab)
                         ? renderPanel(tab)
                         : <Navigate to={adminRoutePaths[defaultAllowedTab]} replace />
                     }
@@ -3840,14 +3932,20 @@ function MarketSnapshotStrip({
   );
 }
 
-function getSidebarGroups(counts: Partial<Record<AdminTab, number>>, onLogout: () => void, role: AdminRole, adminClass?: AdminClass): SidebarGroup[] {
+function getSidebarGroups(
+  counts: Partial<Record<AdminTab, number>>,
+  onLogout: () => void,
+  role: AdminRole,
+  adminClass?: AdminClass,
+  ogmpPermissions?: string[],
+): SidebarGroup[] {
   const groups: SidebarGroup[] = [
     {
       platform: 'orchard',
       title: 'Orchard Growers',
       subtitle: 'ERP inventory and billing',
       items: [
-        { label: 'Dashboard', icon: 'dashboard', tab: 'dashboard' },
+        { label: 'Dashboard', icon: 'dashboard', tab: 'orchardDashboard' },
         {
           label: 'Master',
           icon: 'inventory',
@@ -3951,7 +4049,12 @@ function getSidebarGroups(counts: Partial<Record<AdminTab, number>>, onLogout: (
         { label: 'Transactions', icon: 'transaction', tab: 'transactions' },
         { label: 'Support & Disputes', icon: 'support', tab: 'supportDisputes' },
         { label: 'Analytics', icon: 'chart', tab: 'analytics' },
-        { label: 'Settings', icon: 'settings', tab: 'efruitSettings' },
+        {
+          label: 'Settings',
+          icon: 'settings',
+          tab: 'efruitSettings',
+          children: [{ label: 'Mandi Commodities', tab: 'mandiCommodities' }],
+        },
       ],
     },
     {
@@ -4031,15 +4134,92 @@ function getSidebarGroups(counts: Partial<Record<AdminTab, number>>, onLogout: (
     },
   ];
 
+  const hasConfiguredPermissions = Array.isArray(ogmpPermissions);
   return groups
     .map((group) => ({
       ...group,
       items: group.action
         ? group.items
-        : group.items.filter((item) => !item.tab || canAccessAdminTab(role, item.tab, adminClass)),
+        : group.items.flatMap((item) => {
+            if (!hasConfiguredPermissions) {
+              return !item.tab || canAccessAdminTab(role, item.tab, adminClass) ? [item] : [];
+            }
+            const itemPermission = getOgmpItemPermissionKey(group.platform, item.label);
+            const hasItemPermission = hasAssignedOgmpPermission(ogmpPermissions || [], itemPermission);
+            const children = (item.children || []).filter((child) =>
+              child.tab && hasAssignedOgmpPermission(
+                ogmpPermissions || [],
+                getOgmpChildPermissionKey(group.platform, item.label, child.label),
+              )
+            );
+            return hasItemPermission || children.length
+              ? [{ ...item, children: item.children ? (hasItemPermission ? item.children.filter((child) => child.tab) : children) : undefined }]
+              : [];
+          }),
     }))
     .filter((group) => group.action || group.items.length > 0);
 }
+
+const toOgmpPermissionSlug = (value: string) => value
+  .toLowerCase()
+  .normalize('NFKD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .replace(/[^a-z0-9]+/g, '-')
+  .replace(/^-|-$/g, '');
+const getOgmpGroupPermissionKey = (platform: AdminPlatform) => `menu:${toOgmpPermissionSlug(platform)}`;
+const getOgmpItemPermissionKey = (platform: AdminPlatform, itemLabel: string) =>
+  `${getOgmpGroupPermissionKey(platform)}:${toOgmpPermissionSlug(itemLabel)}`;
+const getOgmpChildPermissionKey = (platform: AdminPlatform, itemLabel: string, childLabel: string) =>
+  `${getOgmpItemPermissionKey(platform, itemLabel)}:${toOgmpPermissionSlug(childLabel)}`;
+const hasAssignedOgmpPermission = (permissions: string[], permissionKey: string) => {
+  const granted = new Set(permissions);
+  let candidate = permissionKey;
+  while (candidate) {
+    if (granted.has(candidate)) return true;
+    const separator = candidate.lastIndexOf(':');
+    if (separator < 0) break;
+    candidate = candidate.slice(0, separator);
+  }
+  return false;
+};
+const getOgmpAuthorizationMenuGroups = () => getSidebarGroups({}, () => undefined, 'ADMIN', 'CLASS_I')
+  .filter((group) => group.platform !== 'logout')
+  .map((group) => ({
+    id: getOgmpGroupPermissionKey(group.platform),
+    title: group.title,
+    items: group.items
+      .filter((item) => Boolean(item.tab || item.children?.some((child) => child.tab)))
+      .map((item) => ({
+        id: getOgmpItemPermissionKey(group.platform, item.label),
+        label: item.label,
+        children: (item.children || [])
+          .filter((child) => Boolean(child.tab))
+          .map((child) => ({
+            id: getOgmpChildPermissionKey(group.platform, item.label, child.label),
+            label: child.label,
+          })),
+      })),
+  }));
+const hasOgmpPermissionForTab = (tab: AdminTab, permissions: string[], groups: SidebarGroup[]) =>
+  groups.some((group) => group.items.some((item) =>
+    (item.tab === tab && hasAssignedOgmpPermission(permissions, getOgmpItemPermissionKey(group.platform, item.label))) ||
+    (item.children || []).some((child) =>
+      child.tab === tab && hasAssignedOgmpPermission(permissions, getOgmpChildPermissionKey(group.platform, item.label, child.label))
+    )
+  ));
+const getOgmpDefaultModulePage = (tab: AdminTab, permissions: string[], groups: SidebarGroup[]) => {
+  for (const group of groups) {
+    for (const item of group.items) {
+      const itemKey = getOgmpItemPermissionKey(group.platform, item.label);
+      if (item.tab === tab && hasAssignedOgmpPermission(permissions, itemKey)) return defaultOrchardModulePages[tab];
+      const selectedChild = (item.children || []).find((child) =>
+        child.tab === tab && hasAssignedOgmpPermission(permissions, getOgmpChildPermissionKey(group.platform, item.label, child.label))
+      );
+      if (selectedChild) return selectedChild.label;
+    }
+  }
+  return undefined;
+};
 
 function isSidebarChildActive(
   item: SidebarMenuItem,
@@ -4591,6 +4771,8 @@ function AdminButtonTabs({
   tabs,
   activeTab,
   onChange,
+  heading = 'Panel Actions',
+  actionContent,
   showFullscreen = false,
   showTabs = true,
   isFullscreen = false,
@@ -4602,6 +4784,8 @@ function AdminButtonTabs({
   tabs: { id: AdminTab; label: string; count?: number }[];
   activeTab: AdminTab;
   onChange: (tab: AdminTab) => void;
+  heading?: string;
+  actionContent?: ReactNode;
   showFullscreen?: boolean;
   showTabs?: boolean;
   isFullscreen?: boolean;
@@ -4614,7 +4798,7 @@ function AdminButtonTabs({
     <nav className="admin-button-tabs flex-shrink-0 flex items-center gap-1 overflow-x-auto border border-slate-700 bg-slate-900 px-2 py-1">
       {showTabs && (
         <>
-          <span className="shrink-0 px-2 text-sm font-semibold text-slate-300">Panel Actions</span>
+          <span className="shrink-0 px-2 text-sm font-semibold text-slate-300">{heading}</span>
           {actionButtons
             ? actionButtons.map((action) => (
               <button
@@ -4646,6 +4830,7 @@ function AdminButtonTabs({
                 {typeof tab.count === 'number' && <span className="ml-1 text-xs">({tab.count})</span>}
               </button>
             ))}
+          {actionContent}
         </>
       )}
       {showFullscreen && (
@@ -4686,7 +4871,8 @@ function FullscreenIcon({ active }: { active: boolean }) {
 }
 
 function getAdminTabTitle(activeTab: AdminTab, activePlatform: AdminPlatform) {
-  if (activeTab === 'dashboard') return 'Admin Dashboard';
+  if (activeTab === 'dashboard') return 'Global Dashboard';
+  if (activeTab === 'orchardDashboard') return 'Orchard Growers Dashboard';
   if (activeTab === 'master') return 'Orchard Growers Master';
   if (activeTab === 'inventory') return 'Orchard Growers Inventory';
   if (activeTab === 'productAdmin') return 'Product Master';
@@ -4868,9 +5054,9 @@ const subOptionVisuals: Record<string, { title: string; text: string; metrics: s
   },
   'Returns / Refunds': {
     title: 'Returns / Refunds',
-    text: 'Review customer returns, replacement requests, refund approval, and stock reversal workflow.',
-    metrics: ['Return ID', 'Reason', 'Refund Mode', 'Stock Impact'],
-    actions: ['Create Return', 'Approve Refund', 'Issue Credit', 'Restock'],
+    text: 'Orchard returns and refunds are not connected to a persistent ERP workflow yet.',
+    metrics: ['Workflow status'],
+    actions: ['Not connected'],
   },
   'GST Summary': {
     title: 'GST Summary',
@@ -5292,22 +5478,604 @@ function InventoryPanel({
   );
 }
 
-function BillingPanel({
-  plan,
-  orders,
-  products,
-  onOpenTab,
-  activePage,
+type OrchardInvoiceRecord = {
+  id: string;
+  invoiceNumber: string;
+  customerType?: string;
+  customer?: { name?: string; phone?: string; email?: string; gstin?: string; paymentMethod?: string };
+  rows?: { productId?: string; productNameSnapshot?: string; quantity?: string; rate?: string; gstRate?: string; discountPercent?: string }[];
+  totals?: { subtotal?: number; discount?: number; tax?: number; total?: number };
+  paymentStatus?: 'Paid' | 'Part Paid' | 'Unpaid';
+  amountReceived?: number;
+  amountDue?: number;
+  createdAt?: string;
+};
+
+type OrchardPurchaseRecord = {
+  id: string;
+  vendor?: string;
+  invoiceNo?: string;
+  invoiceDate?: string;
+  productName?: string;
+  unit?: string;
+  notes?: string;
+  purchaseItemType?: string;
+  quantity?: number;
+  rate?: number;
+  taxableValue?: number;
+  tax?: number;
+  transportCost?: number;
+  total?: number;
+  paymentStatus?: string;
+  amountPaid?: number;
+  amountDue?: number;
+  createdAt?: string;
+};
+
+type OrchardExpenseRecord = {
+  id: string;
+  expenseDate?: string;
+  category?: string;
+  payee?: string;
+  description?: string;
+  taxableAmount?: number;
+  tax?: number;
+  total?: number;
+  paymentStatus?: string;
+  amountPaid?: number;
+  amountDue?: number;
+  createdAt?: string;
+};
+
+function readOrchardPurchases(): OrchardPurchaseRecord[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem('orchard_purchases') || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function readOrchardExpenses(): OrchardExpenseRecord[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem('orchard_expenses') || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+type OrchardFinanceScope = 'orchard' | 'efruit' | 'overall';
+type OrchardFinanceRange = '1m' | '5m' | '10m' | '30m' | '1h' | '6h' | '12h' | '24h' | '5d' | '7d' | '30d' | '6mo' | '12mo' | '2y' | '3y' | '5y' | 'lifetime';
+type OrchardFinanceChart = 'line' | 'area' | 'bar' | 'candlestick';
+type OrchardFinanceAggregation = 'auto' | 'day' | 'month' | 'year';
+
+const orchardFinanceRangeOptions: { id: OrchardFinanceRange; label: string }[] = [
+  { id: '1m', label: '1 min' }, { id: '5m', label: '5 min' }, { id: '10m', label: '10 min' }, { id: '30m', label: '30 min' },
+  { id: '1h', label: '1 hour' }, { id: '6h', label: '6 hours' }, { id: '12h', label: '12 hours' }, { id: '24h', label: '24 hours' },
+  { id: '5d', label: '5 days' }, { id: '7d', label: '7 days' }, { id: '30d', label: '30 days' },
+  { id: '6mo', label: '6 months' }, { id: '12mo', label: '12 months' }, { id: '2y', label: '2 years' },
+  { id: '3y', label: '3 years' }, { id: '5y', label: '5 years' }, { id: 'lifetime', label: 'Lifetime' },
+];
+
+function getOrchardFinanceRangeStart(range: OrchardFinanceRange, now: number) {
+  const start = new Date(now);
+  const unitAmounts: Partial<Record<OrchardFinanceRange, [number, 'minutes' | 'hours' | 'days' | 'months' | 'years']>> = {
+    '1m': [1, 'minutes'], '5m': [5, 'minutes'], '10m': [10, 'minutes'], '30m': [30, 'minutes'],
+    '1h': [1, 'hours'], '6h': [6, 'hours'], '12h': [12, 'hours'], '24h': [24, 'hours'],
+    '5d': [5, 'days'], '7d': [7, 'days'], '30d': [30, 'days'],
+    '6mo': [6, 'months'], '12mo': [12, 'months'], '2y': [2, 'years'], '3y': [3, 'years'], '5y': [5, 'years'],
+  };
+  const selected = unitAmounts[range];
+  if (!selected) return 0;
+  const [amount, unit] = selected;
+  const originalDay = start.getDate();
+  if (unit === 'minutes') start.setMinutes(start.getMinutes() - amount);
+  else if (unit === 'hours') start.setHours(start.getHours() - amount);
+  else if (unit === 'days') start.setDate(start.getDate() - amount);
+  else {
+    start.setDate(1);
+    if (unit === 'months') start.setMonth(start.getMonth() - amount);
+    else start.setFullYear(start.getFullYear() - amount);
+    const lastDayOfMonth = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
+    start.setDate(Math.min(originalDay, lastDayOfMonth));
+  }
+  return start.getTime();
+}
+
+const orchardFinanceChartOptions: { id: OrchardFinanceChart; label: string }[] = [
+  { id: 'line', label: 'Line' }, { id: 'area', label: 'Area' }, { id: 'bar', label: 'Bar' }, { id: 'candlestick', label: 'Candlestick' },
+];
+const orchardFinanceAggregationOptions: { id: OrchardFinanceAggregation; label: string }[] = [
+  { id: 'auto', label: 'Automatic' }, { id: 'day', label: 'Daily' }, { id: 'month', label: 'Monthly' }, { id: 'year', label: 'Yearly' },
+];
+
+type OrchardFinanceEvent = {
+  date: Date;
+  source: 'orchard' | 'efruit';
+  revenue: number;
+  purchase: number;
+  expense: number;
+  label: string;
+};
+
+function OrchardDashboardActionControls({
+  canViewEfruit,
+  scope,
+  onScopeChange,
+  range,
+  onRangeChange,
+  chartType,
+  onChartTypeChange,
+  aggregation,
+  onAggregationChange,
+  onRefresh,
 }: {
-  plan?: ModulePlan;
-  orders: AdminOrder[];
-  products: AdminProduct[];
-  onOpenTab: (tab: AdminTab) => void;
-  activePage: string;
+  canViewEfruit: boolean;
+  scope: OrchardFinanceScope;
+  onScopeChange: (value: OrchardFinanceScope) => void;
+  range: OrchardFinanceRange;
+  onRangeChange: (value: OrchardFinanceRange) => void;
+  chartType: OrchardFinanceChart;
+  onChartTypeChange: (value: OrchardFinanceChart) => void;
+  aggregation: OrchardFinanceAggregation;
+  onAggregationChange: (value: OrchardFinanceAggregation) => void;
+  onRefresh: () => void;
 }) {
-  const invoicePreview = getNextInvoiceNumber(orders);
+  const selectedScope = canViewEfruit ? scope : 'orchard';
+  const sources: { id: OrchardFinanceScope; label: string }[] = [
+    { id: 'orchard', label: 'Orchard Growers' },
+    ...(canViewEfruit ? [{ id: 'efruit' as const, label: 'eFruitMandi' }, { id: 'overall' as const, label: 'Overall' }] : []),
+  ];
+  const selectClassName = 'h-7 max-w-[132px] bg-transparent text-xs font-bold text-white outline-none';
+  return (
+    <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+      <div className="flex shrink-0 items-center gap-1 border-r border-slate-700 pr-2">
+        {sources.map((source) => (
+          <button key={source.id} type="button" aria-pressed={selectedScope === source.id} onClick={() => onScopeChange(source.id)} className={`shrink-0 rounded-md px-2.5 py-1.5 text-xs font-bold ${selectedScope === source.id ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-200 hover:bg-slate-700'}`}>{source.label}</button>
+        ))}
+      </div>
+      <label title="Time range" className="flex shrink-0 items-center gap-1 rounded-md bg-slate-800 px-2 text-[11px] font-bold text-slate-300">
+        Time
+        <select aria-label="Time range" value={range} onChange={(event) => onRangeChange(event.target.value as OrchardFinanceRange)} className={selectClassName}>
+          {orchardFinanceRangeOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+        </select>
+      </label>
+      {range === 'lifetime' && <label title="History grouping" className="flex shrink-0 items-center gap-1 rounded-md bg-slate-800 px-2 text-[11px] font-bold text-slate-300">
+        Group
+        <select aria-label="History grouping" value={aggregation} onChange={(event) => onAggregationChange(event.target.value as OrchardFinanceAggregation)} className={selectClassName}>
+          {orchardFinanceAggregationOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+        </select>
+      </label>}
+      <label title="Chart style" className="flex shrink-0 items-center gap-1 rounded-md bg-slate-800 px-2 text-[11px] font-bold text-slate-300">
+        Chart
+        <select aria-label="Chart style" value={chartType} onChange={(event) => onChartTypeChange(event.target.value as OrchardFinanceChart)} className={selectClassName}>
+          {orchardFinanceChartOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+        </select>
+      </label>
+      <button type="button" onClick={onRefresh} className="shrink-0 rounded-md bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-slate-700">Refresh data</button>
+    </div>
+  );
+}
+
+function OrchardGrowersDashboardPanel({
+  erpData,
+  canViewEfruit,
+  scope,
+  range,
+  chartType,
+  aggregation,
+}: {
+  erpData: AdminErpData;
+  canViewEfruit: boolean;
+  scope: OrchardFinanceScope;
+  range: OrchardFinanceRange;
+  chartType: OrchardFinanceChart;
+  aggregation: OrchardFinanceAggregation;
+}) {
+  const [invoices, setInvoices] = useState<OrchardInvoiceRecord[]>(readOrchardInvoices);
+  const [purchases, setPurchases] = useState<OrchardPurchaseRecord[]>(readOrchardPurchases);
+  const [expenses, setExpenses] = useState<OrchardExpenseRecord[]>(readOrchardExpenses);
+
+  useEffect(() => {
+    const refreshLocalRecords = () => {
+      setInvoices(readOrchardInvoices());
+      setPurchases(readOrchardPurchases());
+      setExpenses(readOrchardExpenses());
+    };
+    window.addEventListener('focus', refreshLocalRecords);
+    window.addEventListener('storage', refreshLocalRecords);
+    window.addEventListener('orchard-invoices-changed', refreshLocalRecords);
+    window.addEventListener('orchard-purchases-changed', refreshLocalRecords);
+    window.addEventListener('orchard-expenses-changed', refreshLocalRecords);
+    return () => {
+      window.removeEventListener('focus', refreshLocalRecords);
+      window.removeEventListener('storage', refreshLocalRecords);
+      window.removeEventListener('orchard-invoices-changed', refreshLocalRecords);
+      window.removeEventListener('orchard-purchases-changed', refreshLocalRecords);
+      window.removeEventListener('orchard-expenses-changed', refreshLocalRecords);
+    };
+  }, []);
+
+  const selectedScope: OrchardFinanceScope = canViewEfruit ? scope : 'orchard';
+
+  const numberOrZero = (value: unknown) => {
+    const parsed = Number(value || 0);
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+  const invoiceNet = (invoice: OrchardInvoiceRecord) => {
+    const subtotal = invoice.totals?.subtotal ?? (invoice.rows || []).reduce((sum, row) => sum + numberOrZero(row.quantity) * numberOrZero(row.rate), 0);
+    const discount = invoice.totals?.discount ?? (invoice.rows || []).reduce((sum, row) => {
+      const rowSubtotal = numberOrZero(row.quantity) * numberOrZero(row.rate);
+      return sum + rowSubtotal * (numberOrZero(row.discountPercent) / 100);
+    }, 0);
+    return Math.max(0, numberOrZero(subtotal) - numberOrZero(discount));
+  };
+  const invoiceTax = (invoice: OrchardInvoiceRecord) => invoice.totals?.tax ?? (invoice.rows || []).reduce((sum, row) => {
+    const rowSubtotal = numberOrZero(row.quantity) * numberOrZero(row.rate);
+    const taxable = Math.max(0, rowSubtotal - rowSubtotal * (numberOrZero(row.discountPercent) / 100));
+    return sum + taxable * (numberOrZero(row.gstRate) / 100);
+  }, 0);
+  const invoiceTotal = (invoice: OrchardInvoiceRecord) => numberOrZero(invoice.totals?.total) || invoiceNet(invoice) + invoiceTax(invoice);
+  const invoiceReceived = (invoice: OrchardInvoiceRecord) => invoice.paymentStatus === 'Paid'
+    ? invoiceTotal(invoice)
+    : Math.min(invoiceTotal(invoice), Math.max(0, numberOrZero(invoice.amountReceived)));
+  const invoiceDue = (invoice: OrchardInvoiceRecord) => Math.max(0,
+    invoice.amountDue !== undefined ? numberOrZero(invoice.amountDue)
+      : invoice.paymentStatus === undefined ? 0
+        : invoiceTotal(invoice) - invoiceReceived(invoice));
+
+  const commissions = useMemo(() => deDuplicateErpOrders(erpData.commissions).filter((item) =>
+    !['CANCELLED', 'FAILED', 'REJECTED', 'VOID', 'REVERSED'].includes(String(item.status || '').toUpperCase())
+  ), [erpData.commissions]);
+  const payments = useMemo(() => deDuplicateErpOrders(erpData.payments).filter((item) =>
+    ['CAPTURED', 'PAID', 'SUCCESS', 'SUCCESSFUL', 'SUCCEEDED', 'COMPLETED', 'SETTLED', 'RELEASED', 'ESCROW_HELD'].includes(String(item.paymentGatewayStatus || item.status || '').toUpperCase())
+  ), [erpData.payments]);
+  const settlements = useMemo(() => deDuplicateErpOrders(erpData.settlements), [erpData.settlements]);
+  const refunds = useMemo(() => erpData.refunds.filter((item) =>
+    !['CANCELLED', 'FAILED', 'REJECTED', 'VOID'].includes(String(item.status || '').toUpperCase())
+  ), [erpData.refunds]);
+
+  const orchardSales = invoices.reduce((sum, invoice) => sum + invoiceNet(invoice), 0);
+  const orchardOutputTax = invoices.reduce((sum, invoice) => sum + invoiceTax(invoice), 0);
+  const orchardPurchaseCosts = purchases.reduce((sum, item) => sum + numberOrZero(item.taxableValue) + numberOrZero(item.transportCost), 0);
+  const orchardInputTax = purchases.reduce((sum, item) => sum + numberOrZero(item.tax), 0);
+  const orchardOperatingCosts = expenses.reduce((sum, item) => sum + numberOrZero(item.taxableAmount), 0);
+  const orchardExpenseInputTax = expenses.reduce((sum, item) => sum + numberOrZero(item.tax), 0);
+  const orchardReceivables = invoices.reduce((sum, invoice) => sum + invoiceDue(invoice), 0);
+  const orchardPayables = purchases.reduce((sum, item) => sum + Math.max(0,
+    item.amountDue === undefined ? numberOrZero(item.total) - numberOrZero(item.amountPaid) : numberOrZero(item.amountDue)), 0);
+  const orchardExpensePayables = expenses.reduce((sum, item) => sum + Math.max(0,
+    item.amountDue === undefined ? numberOrZero(item.total) - numberOrZero(item.amountPaid) : numberOrZero(item.amountDue)), 0);
+  const efruitGmv = payments.reduce((sum, item) => sum + numberOrZero(item.amount), 0);
+  const efruitCommission = commissions.reduce((sum, item) => sum + numberOrZero(item.commissionAmount), 0);
+  const efruitCommissionTax = commissions.reduce((sum, item) => sum + numberOrZero(item.taxAmount), 0);
+  const efruitSettlementsDue = settlements.filter((item) =>
+    item.beneficiaryType !== 'PLATFORM' && !['PAID', 'SETTLED', 'COMPLETED', 'RELEASED', 'CANCELLED', 'VOID'].includes(String(item.status || '').toUpperCase())
+  ).reduce((sum, item) => sum + numberOrZero(item.netAmount ?? item.grossAmount), 0);
+  const efruitRefunds = refunds.reduce((sum, item) => sum + numberOrZero(item.amount), 0);
+
+  const orchardEvents = [
+    ...invoices.map((invoice): OrchardFinanceEvent | null => {
+      const date = new Date(invoice.createdAt || '');
+      return Number.isNaN(date.getTime()) ? null : { date, source: 'orchard', revenue: invoiceNet(invoice), purchase: 0, expense: 0, label: `Invoice ${invoice.invoiceNumber}` };
+    }),
+    ...purchases.map((item): OrchardFinanceEvent | null => {
+      const date = new Date(range === 'lifetime' ? item.invoiceDate || item.createdAt || '' : item.createdAt || item.invoiceDate || '');
+      return Number.isNaN(date.getTime()) ? null : { date, source: 'orchard', revenue: 0, purchase: numberOrZero(item.taxableValue) + numberOrZero(item.transportCost), expense: 0, label: `Purchase ${item.invoiceNo || item.productName || ''}` };
+    }),
+    ...expenses.map((item): OrchardFinanceEvent | null => {
+      const date = new Date(range === 'lifetime' ? item.expenseDate || item.createdAt || '' : item.createdAt || item.expenseDate || '');
+      return Number.isNaN(date.getTime()) ? null : { date, source: 'orchard', revenue: 0, purchase: 0, expense: numberOrZero(item.taxableAmount), label: `${item.category || 'Expense'} ${item.payee || ''}` };
+    }),
+  ].filter((item): item is OrchardFinanceEvent => Boolean(item)).sort((left, right) => left.date.getTime() - right.date.getTime());
+  const efruitEvents = commissions.flatMap((item): OrchardFinanceEvent[] => {
+    const date = new Date(item.createdAt || '');
+    return Number.isNaN(date.getTime()) ? [] : [{ date, source: 'efruit', revenue: numberOrZero(item.commissionAmount), purchase: 0, expense: 0, label: `Commission ${item.invoiceNumber || item.sourceOrder || ''}` }];
+  }).sort((left, right) => left.date.getTime() - right.date.getTime());
+  const allEvents = [...orchardEvents, ...efruitEvents].sort((left, right) => left.date.getTime() - right.date.getTime());
+  const scopeEvents = selectedScope === 'orchard' ? orchardEvents : selectedScope === 'efruit' ? efruitEvents : allEvents;
+  const now = Date.now();
+  const rangeStart = getOrchardFinanceRangeStart(range, now);
+  const filteredEvents = scopeEvents.filter((item) => item.date.getTime() >= rangeStart && item.date.getTime() <= now);
+
+  const allScopeEvents = selectedScope === 'orchard' ? orchardEvents : selectedScope === 'efruit' ? efruitEvents : allEvents;
+  const recentCutoff = now - 30 * 24 * 60 * 60 * 1000;
+  const projectionEvents = allScopeEvents.filter((item) => item.date.getTime() >= recentCutoff && item.date.getTime() <= now);
+  const projectionSpanDays = projectionEvents.length > 1
+    ? Math.floor((projectionEvents[projectionEvents.length - 1].date.getTime() - projectionEvents[0].date.getTime()) / (24 * 60 * 60 * 1000)) + 1
+    : 0;
+  const projectionValue = projectionSpanDays >= 7
+    ? ((projectionEvents.reduce((sum, item) => sum + item.revenue - item.purchase - item.expense, 0) / projectionSpanDays) * 30)
+    : null;
+
+  const chartRows = useMemo(() => {
+    const bucketMsByRange: Partial<Record<OrchardFinanceRange, number>> = {
+      '1m': 10_000, '5m': 15_000, '10m': 30_000, '30m': 60_000, '1h': 5 * 60_000,
+      '6h': 30 * 60_000, '12h': 60 * 60_000, '24h': 2 * 60 * 60_000,
+      '5d': 6 * 60 * 60_000, '7d': 12 * 60 * 60_000, '30d': 24 * 60 * 60_000,
+      '6mo': 7 * 24 * 60 * 60_000, '12mo': 14 * 24 * 60 * 60_000,
+      '2y': 30 * 24 * 60 * 60_000, '3y': 30 * 24 * 60 * 60_000, '5y': 60 * 24 * 60 * 60_000,
+    };
+    const bucketMs = bucketMsByRange[range] || 24 * 60 * 60_000;
+    const span = filteredEvents.length > 1
+      ? filteredEvents[filteredEvents.length - 1].date.getTime() - filteredEvents[0].date.getTime()
+      : 0;
+    const allBucketUnit = aggregation === 'auto'
+      ? (span > 730 * 24 * 60 * 60 * 1000 ? 'year' : span > 45 * 24 * 60 * 60 * 1000 ? 'month' : 'day')
+      : aggregation;
+    const grouped = new Map<string, { date: Date; label: string; revenue: number; purchase: number; expense: number; changes: { time: number; delta: number }[] }>();
+    filteredEvents.forEach((item) => {
+      const time = item.date.getTime();
+      const date = new Date(item.date);
+      let key: string;
+      let label: string;
+      if (range !== 'lifetime') {
+        const bucket = Math.floor((time - rangeStart) / bucketMs);
+        key = `time-${bucket}`;
+        const bucketDate = new Date(rangeStart + bucket * bucketMs);
+        label = bucketMs < 24 * 60 * 60_000
+          ? bucketDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          : bucketDate.toLocaleDateString([], { month: 'short', day: 'numeric', year: bucketMs > 30 * 24 * 60 * 60_000 ? '2-digit' : undefined });
+      } else if (allBucketUnit === 'year') {
+        key = `${date.getFullYear()}`;
+        label = key;
+      } else if (allBucketUnit === 'month') {
+        key = `${date.getFullYear()}-${date.getMonth()}`;
+        label = date.toLocaleDateString([], { year: 'numeric', month: 'short' });
+      } else {
+        key = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+        label = date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+      }
+      const row = grouped.get(key) || { date, label, revenue: 0, purchase: 0, expense: 0, changes: [] };
+      row.revenue += item.revenue;
+      row.purchase += item.purchase;
+      row.expense += item.expense;
+      row.changes.push({ time, delta: item.revenue - item.purchase - item.expense });
+      grouped.set(key, row);
+    });
+    const rows = Array.from(grouped.values()).sort((left, right) => left.date.getTime() - right.date.getTime());
+    let running = 0;
+    return rows.map((row) => {
+      const open = running;
+      let high = open;
+      let low = open;
+      row.changes.sort((left, right) => left.time - right.time).forEach((change) => {
+        running += change.delta;
+        high = Math.max(high, running);
+        low = Math.min(low, running);
+      });
+      return { ...row, contribution: row.revenue - row.purchase - row.expense, open, high, low, close: running };
+    });
+  }, [filteredEvents, range, rangeStart, now, aggregation]);
+
+  const scopeRevenue = selectedScope === 'orchard' ? orchardSales : selectedScope === 'efruit' ? efruitCommission : orchardSales + efruitCommission;
+  const scopePurchases = selectedScope === 'efruit' ? 0 : orchardPurchaseCosts;
+  const scopeExpenses = selectedScope === 'efruit' ? 0 : orchardOperatingCosts;
+  const contribution = scopeRevenue - scopePurchases - scopeExpenses;
+  const scopeGst = selectedScope === 'orchard' ? orchardOutputTax - orchardInputTax - orchardExpenseInputTax
+    : selectedScope === 'efruit' ? efruitCommissionTax : orchardOutputTax - orchardInputTax - orchardExpenseInputTax + efruitCommissionTax;
+  const scopeObligations = (selectedScope === 'efruit' ? 0 : orchardPayables + orchardExpensePayables) + (selectedScope === 'orchard' ? 0 : efruitSettlementsDue);
+  const formatMoney = (value: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number.isFinite(value) ? value : 0);
+  const selectedProjection = projectionValue === null ? null : projectionValue;
+  const yValues = chartRows.flatMap((row) => [row.revenue, row.purchase, row.expense, row.contribution, row.open, row.high, row.low, row.close]);
+  const yMin = yValues.length ? Math.min(0, ...yValues) : 0;
+  const yMax = yValues.length ? Math.max(0, ...yValues) : 1;
+  const plotMin = yMax === yMin ? yMin - 1 : yMin;
+  const plotMax = yMax === yMin ? yMax + 1 : yMax;
+  const svgWidth = 1000;
+  const svgHeight = 330;
+  const plot = { left: 64, right: 18, top: 22, bottom: 46 };
+  const plotWidth = svgWidth - plot.left - plot.right;
+  const plotHeight = svgHeight - plot.top - plot.bottom;
+  const xAt = (index: number) => plot.left + (chartRows.length <= 1 ? plotWidth / 2 : index * plotWidth / (chartRows.length - 1));
+  const yAt = (value: number) => plot.top + ((plotMax - value) / (plotMax - plotMin)) * plotHeight;
+  const zeroY = yAt(0);
+  const linePath = (field: 'revenue' | 'purchase' | 'expense' | 'contribution') => chartRows.map((row, index) => `${index === 0 ? 'M' : 'L'} ${xAt(index)} ${yAt(row[field])}`).join(' ');
+  const kpis = selectedScope === 'orchard'
+    ? [
+      { label: 'Sales revenue · ex GST', value: orchardSales },
+      { label: 'Direct purchases', value: orchardPurchaseCosts },
+      { label: 'Operating expenses', value: orchardOperatingCosts },
+      { label: 'Contribution after recorded costs', value: orchardSales - orchardPurchaseCosts - orchardOperatingCosts },
+      { label: 'Recorded net GST', value: orchardOutputTax - orchardInputTax - orchardExpenseInputTax },
+      { label: 'Receivables', value: orchardReceivables },
+      { label: 'Recorded payables', value: orchardPayables + orchardExpensePayables },
+    ]
+    : selectedScope === 'efruit'
+      ? [
+        { label: 'GMV · not company revenue', value: efruitGmv },
+        { label: 'Recorded commission', value: efruitCommission },
+        { label: 'Commission GST', value: efruitCommissionTax },
+        { label: 'Pending settlements', value: efruitSettlementsDue },
+        { label: 'Refunds recorded', value: efruitRefunds },
+        { label: '30-day contribution estimate', value: selectedProjection },
+      ]
+      : [
+        { label: 'Recorded revenue', value: orchardSales + efruitCommission },
+        { label: 'Orchard purchases + expenses', value: orchardPurchaseCosts + orchardOperatingCosts },
+        { label: 'Contribution after recorded costs', value: contribution },
+        { label: 'Recorded net GST', value: scopeGst },
+        { label: 'Receivables', value: orchardReceivables },
+        { label: 'Recorded obligations', value: scopeObligations },
+      ];
+
+  return (
+    <section className="space-y-4">
+      <div className="grid items-start gap-4 xl:grid-cols-[280px_minmax(0,1fr)]">
+        <aside className="space-y-3 xl:sticky xl:top-2 xl:max-h-[calc(100vh-8rem)] xl:overflow-y-auto">
+          <h2 className="px-1 text-sm font-black uppercase tracking-wide text-slate-400">Financial Summary</h2>
+          <div className="space-y-2">
+            {kpis.map((item) => (
+              <div key={item.label} className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2.5">
+                <p className="text-xs font-bold text-slate-400">{item.label}</p>
+                <p className="mt-1 text-lg font-black text-white">{item.value === null ? 'Insufficient history' : formatMoney(item.value)}</p>
+              </div>
+            ))}
+          </div>
+          <p className="px-1 text-xs leading-5 text-slate-500">Summary shows all recorded history. The time filter above applies to the graph.</p>
+        </aside>
+
+        <div className="min-w-0 space-y-4">
+        <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold text-white">{selectedScope === 'orchard' ? 'Orchard Growers' : selectedScope === 'efruit' ? 'eFruitMandi' : 'Company overall'} · Sales, purchases & contribution</h2>
+            <p className="mt-1 text-xs text-slate-400">{filteredEvents.length ? `${filteredEvents.length} recorded transactions in this range` : 'No recorded transactions in this range'} · figures use available records only</p>
+          </div>
+        </div>
+        {chartRows.length === 0 ? (
+          <div className="flex min-h-64 items-center justify-center rounded-xl border border-dashed border-slate-700 bg-slate-950/60 px-4 text-center text-sm text-slate-400">No transactions in this range. The graph will appear when recorded sales, purchases or commissions are available.</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} role="img" aria-label={`${chartType} chart of revenue, direct purchases, operating expenses, and contribution`} className="min-w-[720px] w-full">
+              {[0, 1, 2, 3].map((tick) => {
+                const value = plotMax - ((plotMax - plotMin) * tick / 3);
+                const y = yAt(value);
+                return <g key={tick}><line x1={plot.left} y1={y} x2={svgWidth - plot.right} y2={y} stroke="#334155" strokeDasharray="4 6" /><text x={plot.left - 8} y={y + 4} textAnchor="end" fill="#94a3b8" fontSize="11">{Math.round(value).toLocaleString('en-IN')}</text></g>;
+              })}
+              <line x1={plot.left} y1={zeroY} x2={svgWidth - plot.right} y2={zeroY} stroke="#64748b" />
+              {chartType === 'bar' && chartRows.map((row, index) => {
+    const categoryWidth = Math.max(1, Math.min(16, plotWidth / chartRows.length / 5));
+                const center = xAt(index);
+                return (['revenue', 'purchase', 'expense', 'contribution'] as const).map((field, seriesIndex) => {
+                  const value = row[field];
+                  const y = yAt(value);
+                  const color = field === 'revenue' ? '#34d399' : field === 'purchase' ? '#fbbf24' : field === 'expense' ? '#c084fc' : '#60a5fa';
+                  return <rect key={`${index}-${field}`} x={center + (seriesIndex - 1.5) * categoryWidth - categoryWidth / 2} y={Math.min(y, zeroY)} width={categoryWidth} height={Math.max(1, Math.abs(zeroY - y))} fill={color}><title>{`${row.label} · ${field}: ${formatMoney(value)}`}</title></rect>;
+                });
+              })}
+              {(chartType === 'line' || chartType === 'area') && (['revenue', 'purchase', 'expense', 'contribution'] as const).map((field) => {
+                const color = field === 'revenue' ? '#34d399' : field === 'purchase' ? '#fbbf24' : field === 'expense' ? '#c084fc' : '#60a5fa';
+                const path = linePath(field);
+                const areaPath = chartRows.length ? `${path} L ${xAt(chartRows.length - 1)} ${zeroY} L ${xAt(0)} ${zeroY} Z` : '';
+                return <g key={field}>{chartType === 'area' && <path d={areaPath} fill={color} fillOpacity="0.12" />}<path d={path} fill="none" stroke={color} strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" />{chartRows.map((row, index) => <circle key={`${field}-${index}`} cx={xAt(index)} cy={yAt(row[field])} r="3.5" fill={color}><title>{`${row.label} · ${field}: ${formatMoney(row[field])}`}</title></circle>)}</g>;
+              })}
+              {chartType === 'candlestick' && chartRows.map((row, index) => {
+                const center = xAt(index);
+                const bodyTop = Math.min(yAt(row.open), yAt(row.close));
+                const bodyHeight = Math.max(2, Math.abs(yAt(row.open) - yAt(row.close)));
+                const color = row.close >= row.open ? '#34d399' : '#fb7185';
+                return <g key={`candle-${index}`}><line x1={center} y1={yAt(row.high)} x2={center} y2={yAt(row.low)} stroke={color} strokeWidth="2" /><rect x={center - 5} y={bodyTop} width="10" height={bodyHeight} fill={color}><title>{`${row.label} · contribution O ${formatMoney(row.open)} H ${formatMoney(row.high)} L ${formatMoney(row.low)} C ${formatMoney(row.close)}`}</title></rect></g>;
+              })}
+              {chartRows.filter((_, index) => index === 0 || index === chartRows.length - 1 || (chartRows.length > 8 && index % Math.ceil(chartRows.length / 6) === 0)).map((row) => {
+                const index = chartRows.indexOf(row);
+                return <text key={`label-${index}`} x={xAt(index)} y={svgHeight - 15} textAnchor="middle" fill="#94a3b8" fontSize="11">{row.label}</text>;
+              })}
+            </svg>
+          </div>
+        )}
+        <div className="mt-3 flex flex-wrap gap-4 text-xs font-bold text-slate-300">
+          {chartType === 'candlestick' ? <span className="flex items-center gap-2"><i className="h-3 w-3 rounded-sm bg-emerald-400" />Contribution OHLC</span> : <>
+            <span className="flex items-center gap-2"><i className="h-3 w-3 rounded-full bg-emerald-400" />Revenue</span>
+            <span className="flex items-center gap-2"><i className="h-3 w-3 rounded-full bg-amber-400" />Direct purchases</span>
+            <span className="flex items-center gap-2"><i className="h-3 w-3 rounded-full bg-purple-400" />Operating expenses</span>
+            <span className="flex items-center gap-2"><i className="h-3 w-3 rounded-full bg-blue-400" />Contribution</span>
+          </>}
+        </div>
+      </section>
+
+      <section className="grid gap-3 xl:grid-cols-2">
+        <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
+          <h3 className="font-bold text-white">30-day financial projection</h3>
+          <p className="mt-1 text-sm text-slate-400">A run-rate estimate from the latest 30 days of recorded contribution; it is not a guarantee.</p>
+          <p className="mt-3 text-2xl font-black text-emerald-300">{selectedProjection === null ? 'Insufficient history' : formatMoney(selectedProjection)}</p>
+        </div>
+        <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4 text-sm leading-6 text-slate-300">
+          <h3 className="font-bold text-white">Accounting notes</h3>
+          <p>Orchard revenue excludes output GST. Recorded purchases and expenses are counted before GST; input GST is shown separately. Contribution subtracts recorded purchases and operating expenses, but excludes any costs that have not been entered.</p>
+          {canViewEfruit && <p className="mt-2">eFruitMandi sales volume (GMV) is not company revenue; the combined report counts recorded platform commission. Grower/driver settlements are obligations, not company expenses.</p>}
+          <p className="mt-2">Recorded obligations include Orchard vendor and expense dues and, where visible, pending grower/driver settlements. Loan balances, unrecorded costs and adjustments are excluded. Invoices without a recorded payment status are omitted from receivables.</p>
+          <p className="mt-2 text-xs text-slate-400">Orchard invoices, purchases and expenses are saved in this browser. eFruitMandi history reflects the records returned by its Admin report.</p>
+        </div>
+      </section>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function readOrchardInvoices(): OrchardInvoiceRecord[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem('orchard_invoices') || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function OrchardInvoiceHistoryPanel() {
+  const [invoices, setInvoices] = useState<OrchardInvoiceRecord[]>(readOrchardInvoices);
+  const refreshInvoices = () => {
+    setInvoices(readOrchardInvoices());
+  };
+  useEffect(() => {
+    window.addEventListener('focus', refreshInvoices);
+    window.addEventListener('storage', refreshInvoices);
+    window.addEventListener('orchard-invoices-changed', refreshInvoices);
+    return () => {
+      window.removeEventListener('focus', refreshInvoices);
+      window.removeEventListener('storage', refreshInvoices);
+      window.removeEventListener('orchard-invoices-changed', refreshInvoices);
+    };
+  }, []);
+  const downloadCsv = () => {
+    const rows = [
+      ['Invoice', 'Customer', 'Phone', 'Payment Method', 'Amount (INR)', 'Created At'],
+      ...invoices.map((invoice) => [invoice.invoiceNumber, invoice.customer?.name || 'Walk-in customer', invoice.customer?.phone || '', invoice.customer?.paymentMethod || '', String(invoice.totals?.total || 0), invoice.createdAt || '']),
+    ];
+    const csv = rows.map((row) => row.map((value) => `"${String(value).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'orchard-growers-sales-history.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+  const printInvoice = (invoice: OrchardInvoiceRecord) => {
+    const printable = window.open('', '_blank', 'width=900,height=700');
+    if (!printable) return;
+    const escapeHtml = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const lineItems = (invoice.rows || []).map((row) => `<tr><td>${escapeHtml(row.productNameSnapshot || 'Product')}</td><td>${escapeHtml(String(row.quantity || 0))}</td><td>${escapeHtml(formatAdminMoney(Number(row.rate || 0)))}</td></tr>`).join('');
+    printable.document.write(`<!doctype html><html><head><title>Orchard invoice ${escapeHtml(invoice.invoiceNumber)}</title><style>body{font:14px/1.5 Arial,sans-serif;padding:28px;color:#111}table{border-collapse:collapse;width:100%;margin:20px 0}td,th{padding:8px;border:1px solid #bbb;text-align:left}</style></head><body><h1>Orchard Growers Invoice</h1><p>${escapeHtml(invoice.invoiceNumber)} · ${escapeHtml(formatDate(invoice.createdAt))}</p><p>Customer: ${escapeHtml(invoice.customer?.name || 'Walk-in customer')}</p><table><thead><tr><th>Product</th><th>Quantity</th><th>Rate</th></tr></thead><tbody>${lineItems}</tbody></table><p>Subtotal: ${escapeHtml(formatAdminMoney(Number(invoice.totals?.subtotal || 0)))}</p><p>Discount: ${escapeHtml(formatAdminMoney(Number(invoice.totals?.discount || 0)))}</p><p>GST: ${escapeHtml(formatAdminMoney(Number(invoice.totals?.tax || 0)))}</p><h2>Total: ${escapeHtml(formatAdminMoney(Number(invoice.totals?.total || 0)))}</h2></body></html>`);
+    printable.document.close();
+    printable.focus();
+    printable.print();
+  };
+
+  return (
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
+        <div><h2 className="text-lg font-bold text-white">Orchard Growers Sales History</h2><p className="mt-1 text-xs font-semibold text-slate-400">This list contains manually created Orchard invoices stored in this browser.</p></div>
+        <button type="button" onClick={downloadCsv} disabled={!invoices.length} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-600 disabled:opacity-50">Download CSV</button>
+      </div>
+      <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900">
+        <table className="min-w-[760px] w-full text-left text-sm"><thead className="bg-slate-950 text-xs uppercase text-slate-400"><tr>{['Invoice', 'Customer', 'Payment', 'Total', 'Created', 'Document'].map((heading) => <th key={heading} className="px-3 py-3">{heading}</th>)}</tr></thead>
+          <tbody className="divide-y divide-slate-800">{invoices.map((invoice) => <tr key={invoice.id || invoice.invoiceNumber} className="text-slate-300"><td className="px-3 py-3 font-bold text-white">{invoice.invoiceNumber}</td><td className="px-3 py-3">{invoice.customer?.name || 'Walk-in customer'}</td><td className="px-3 py-3">{invoice.customer?.paymentMethod || '—'}</td><td className="px-3 py-3 font-black text-emerald-300">{formatAdminMoney(invoice.totals?.total)}</td><td className="px-3 py-3">{formatDate(invoice.createdAt)}</td><td className="px-3 py-3"><button type="button" onClick={() => printInvoice(invoice)} className="rounded-lg bg-slate-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-600">Print / Save PDF</button></td></tr>)}</tbody>
+        </table>
+        {!invoices.length && <EmptyState label="No locally saved Orchard Growers invoices found." />}
+      </div>
+    </section>
+  );
+}
+
+function BillingPanel({ products, activePage }: { products: AdminProduct[]; activePage: string }) {
+  const [invoiceCount, setInvoiceCount] = useState(() => readOrchardInvoices().length);
+  useEffect(() => {
+    const refresh = () => setInvoiceCount(readOrchardInvoices().length);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('storage', refresh);
+    window.addEventListener('orchard-invoices-changed', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('storage', refresh);
+      window.removeEventListener('orchard-invoices-changed', refresh);
+    };
+  }, []);
+  const invoicePreview = getNextInvoiceNumber([], readOrchardInvoices().map((invoice) => invoice.invoiceNumber));
   const activeProducts = products.filter((product) => product.status === 'AVAILABLE' && product.active !== false);
 
+  if (activePage === 'Sales History') return <OrchardInvoiceHistoryPanel />;
   if (activePage !== 'New Invoice') {
     return <OrchardSubOptionPanel module="billing" activePage={activePage} />;
   }
@@ -5315,10 +6083,10 @@ function BillingPanel({
   return (
     <section className="space-y-4">
       <div className="grid gap-3 md:grid-cols-4">
-        <MetricCard label="Sales History" value={orders.length} />
+        <MetricCard label="Sales History" value={invoiceCount} />
         <MetricCard label="Next Invoice" value={invoicePreview} />
         <MetricCard label="Billable Products" value={activeProducts.length} />
-        <MetricCard label="Returns / Refunds" value={0} />
+        <MetricCard label="Returns / Refunds" value="Not tracked" />
       </div>
       <NewInvoicePanel products={activeProducts} invoiceNumber={invoicePreview} />
     </section>
@@ -5605,6 +6373,7 @@ function PurchaseEntryPanel({ products }: { products: AdminProduct[] }) {
     transportCost: '',
     unit: 'Orchard Growers',
     paymentStatus: 'Unpaid',
+    amountPaid: '',
     notes: '',
   });
   const [vendorParties, setVendorParties] = useState<OrchardPartyRecord[]>(() => readStoredOrchardParties({ activeOnly: true }));
@@ -5638,6 +6407,66 @@ function PurchaseEntryPanel({ products }: { products: AdminProduct[] }) {
   const taxable = Number(draft.quantity || 0) * Number(draft.rate || 0);
   const tax = taxable * (Number(draft.gstRate || 0) / 100);
   const total = taxable + tax + Number(draft.transportCost || 0);
+  const savePurchase = () => {
+    const quantity = Number(draft.quantity);
+    const rate = Number(draft.rate);
+    const transport = Number(draft.transportCost || 0);
+    if (!draft.vendor.trim() || !Number.isFinite(quantity) || quantity <= 0 || !draft.rate.trim() || !Number.isFinite(rate) || rate < 0 || !Number.isFinite(transport) || transport < 0) {
+      notifyLocalAction('Enter a supplier, a valid quantity, and a valid purchase rate.');
+      return;
+    }
+    const productName = draft.purchaseItemType === 'Finished Product'
+      ? products.find((product) => product._id === draft.productId)?.title || products.find((product) => product._id === draft.productId)?.fruitName || ''
+      : draft.rawMaterialName.trim();
+    if (!productName) {
+      notifyLocalAction('Select a product or enter a raw material before saving.');
+      return;
+    }
+    const amountPaid = draft.paymentStatus === 'Paid'
+      ? total
+      : draft.paymentStatus === 'Part Paid'
+        ? Number(draft.amountPaid || 0)
+        : 0;
+    if (!Number.isFinite(amountPaid) || amountPaid < 0 || amountPaid > total) {
+      notifyLocalAction('Amount paid must be between zero and the purchase total.');
+      return;
+    }
+
+    try {
+      const stored = readOrchardPurchases();
+      const purchase: OrchardPurchaseRecord = {
+        id: `purchase-${Date.now()}`,
+        vendor: draft.vendor.trim(),
+        invoiceNo: draft.invoiceNo.trim(),
+        invoiceDate: draft.invoiceDate,
+        productName,
+        unit: draft.unit.trim(),
+        notes: draft.notes.trim(),
+        purchaseItemType: draft.purchaseItemType,
+        quantity: Number(draft.quantity),
+        rate: Number(draft.rate),
+        taxableValue: taxable,
+        tax,
+        transportCost: Number(draft.transportCost || 0),
+        total,
+        paymentStatus: draft.paymentStatus,
+        amountPaid,
+        amountDue: Math.max(0, total - amountPaid),
+        createdAt: new Date().toISOString(),
+      };
+      localStorage.setItem('orchard_purchases', JSON.stringify([purchase, ...stored]));
+      window.dispatchEvent(new Event('orchard-purchases-changed'));
+      notifyLocalAction('Purchase recorded in this browser. Inventory was not changed.');
+      setDraft({
+        vendor: '', invoiceNo: '', invoiceDate: new Date().toISOString().slice(0, 10),
+        purchaseItemType: 'Finished Product', productId: products[0]?._id || '', rawMaterialName: '',
+        quantity: '', rate: '', gstRate: '5', transportCost: '', unit: 'Orchard Growers',
+        paymentStatus: 'Unpaid', amountPaid: '', notes: '',
+      });
+    } catch (err) {
+      notifyLocalAction(err instanceof Error ? err.message : 'Purchase could not be recorded.');
+    }
+  };
 
   return (
     <section className="space-y-4">
@@ -5647,7 +6476,7 @@ function PurchaseEntryPanel({ products }: { products: AdminProduct[] }) {
         <MetricCard label="Transport" value={Math.round(Number(draft.transportCost || 0))} />
         <MetricCard label="Grand Total" value={Math.round(total)} />
       </div>
-      <PanelShell title="Purchase Entry" text="Enter supplier invoices, product rows, GST, transport cost, and stock receiving details.">
+      <PanelShell title="Purchase Entry" text="Record Orchard Growers supplier purchases for local reporting. This entry does not update inventory or eFruitMandi stock.">
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           <label className="block text-sm font-bold text-slate-300">
             Vendor / Supplier
@@ -5688,18 +6517,115 @@ function PurchaseEntryPanel({ products }: { products: AdminProduct[] }) {
           <AdminInput label="Transport Cost" value={draft.transportCost} onChange={(value) => update('transportCost', value)} placeholder="0" type="number" />
           <AdminInput label="Receiving Unit" value={draft.unit} onChange={(value) => update('unit', value)} placeholder="Orchard Growers" />
           <FormSelect label="Payment Status" value={draft.paymentStatus} onChange={(value) => update('paymentStatus', value)} options={['Unpaid', 'Part Paid', 'Paid', 'On Hold']} />
+          {draft.paymentStatus === 'Part Paid' && <AdminInput label="Amount Paid" value={draft.amountPaid} onChange={(value) => update('amountPaid', value)} placeholder="0" type="number" />}
         </div>
         <label className="mt-3 block text-sm font-bold text-slate-300">
           Notes
           <textarea value={draft.notes} onChange={(event) => update('notes', event.target.value)} rows={3} className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white outline-none focus:border-emerald-400" placeholder="Transport reference, bill upload note, stock condition, or payment remarks." />
         </label>
         <div className="mt-4 flex flex-wrap gap-2">
-          {['Save Purchase', 'Upload Bill', 'Post Stock', 'Create Payable'].map((action) => (
-            <button key={action} type="button" className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-bold text-white hover:bg-slate-700">
-              {action}
-            </button>
-          ))}
+          <button type="button" onClick={savePurchase} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-600">Save Purchase</button>
         </div>
+      </PanelShell>
+    </section>
+  );
+}
+
+function OrchardExpenseEntryPanel() {
+  const [records, setRecords] = useState<OrchardExpenseRecord[]>(readOrchardExpenses);
+  const [draft, setDraft] = useState({
+    expenseDate: new Date().toISOString().slice(0, 10),
+    category: 'Payroll',
+    payee: '',
+    description: '',
+    taxableAmount: '',
+    gstRate: '0',
+    paymentStatus: 'Unpaid',
+    amountPaid: '',
+  });
+  const update = (field: keyof typeof draft, value: string) => setDraft((current) => ({ ...current, [field]: value }));
+  const taxableAmount = Number(draft.taxableAmount || 0);
+  const tax = taxableAmount * (Number(draft.gstRate || 0) / 100);
+  const total = taxableAmount + tax;
+  const amountPaid = draft.paymentStatus === 'Paid' ? total : draft.paymentStatus === 'Part Paid' ? Number(draft.amountPaid || 0) : 0;
+
+  useEffect(() => {
+    const refresh = () => setRecords(readOrchardExpenses());
+    window.addEventListener('storage', refresh);
+    window.addEventListener('orchard-expenses-changed', refresh);
+    return () => {
+      window.removeEventListener('storage', refresh);
+      window.removeEventListener('orchard-expenses-changed', refresh);
+    };
+  }, []);
+
+  const saveExpense = () => {
+    if (!draft.payee.trim() || !draft.description.trim() || !Number.isFinite(taxableAmount) || taxableAmount <= 0) {
+      notifyLocalAction('Enter the payee, expense description, and a valid amount.');
+      return;
+    }
+    if (!Number.isFinite(amountPaid) || amountPaid < 0 || amountPaid > total) {
+      notifyLocalAction('Amount paid must be between zero and the expense total.');
+      return;
+    }
+    try {
+      const next: OrchardExpenseRecord = {
+        id: `expense-${Date.now()}`,
+        expenseDate: draft.expenseDate,
+        category: draft.category,
+        payee: draft.payee.trim(),
+        description: draft.description.trim(),
+        taxableAmount,
+        tax,
+        total,
+        paymentStatus: draft.paymentStatus,
+        amountPaid,
+        amountDue: Math.max(0, total - amountPaid),
+        createdAt: new Date().toISOString(),
+      };
+      const stored = readOrchardExpenses();
+      localStorage.setItem('orchard_expenses', JSON.stringify([next, ...stored]));
+      window.dispatchEvent(new Event('orchard-expenses-changed'));
+      notifyLocalAction('Expense recorded in this browser.');
+      setRecords([next, ...stored]);
+      setDraft({ expenseDate: new Date().toISOString().slice(0, 10), category: 'Payroll', payee: '', description: '', taxableAmount: '', gstRate: '0', paymentStatus: 'Unpaid', amountPaid: '' });
+    } catch (err) {
+      notifyLocalAction(err instanceof Error ? err.message : 'Expense could not be recorded.');
+    }
+  };
+
+  return (
+    <section className="space-y-4">
+      <div className="grid gap-3 sm:grid-cols-3">
+        <MetricCard label="Recorded expenses" value={records.length} />
+        <MetricCard label="Expense total incl. GST" value={Math.round(records.reduce((sum, item) => sum + Number(item.total || 0), 0))} />
+        <MetricCard label="Outstanding expense dues" value={Math.round(records.reduce((sum, item) => sum + Number(item.amountDue || 0), 0))} />
+      </div>
+      <PanelShell title="Record Orchard Growers Expense" text="Save a manual company expense for Orchard Growers reports. These records stay in this browser and are not posted to eFruitMandi.">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <AdminInput label="Expense Date" value={draft.expenseDate} onChange={(value) => update('expenseDate', value)} type="date" />
+          <FormSelect label="Category" value={draft.category} onChange={(value) => update('category', value)} options={['Payroll', 'Rent', 'Utilities', 'Logistics', 'Marketing', 'Repairs', 'Professional Fees', 'Travel', 'Other']} />
+          <AdminInput label="Payee / Supplier" value={draft.payee} onChange={(value) => update('payee', value)} placeholder="Name or business" />
+          <AdminInput label="Taxable Amount" value={draft.taxableAmount} onChange={(value) => update('taxableAmount', value)} placeholder="0" type="number" />
+          <FormSelect label="Input GST %" value={draft.gstRate} onChange={(value) => update('gstRate', value)} options={['0', '5', '12', '18', '28']} />
+          <FormSelect label="Payment Status" value={draft.paymentStatus} onChange={(value) => update('paymentStatus', value)} options={['Unpaid', 'Part Paid', 'Paid']} />
+          {draft.paymentStatus === 'Part Paid' && <AdminInput label="Amount Paid" value={draft.amountPaid} onChange={(value) => update('amountPaid', value)} placeholder="0" type="number" />}
+        </div>
+        <label className="mt-3 block text-sm font-bold text-slate-300">Expense Description
+          <textarea value={draft.description} onChange={(event) => update('description', event.target.value)} rows={2} className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white outline-none focus:border-emerald-400" placeholder="What was paid for?" />
+        </label>
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          <MetricCard label="Input GST" value={Math.round(tax)} />
+          <MetricCard label="Total" value={Math.round(total)} />
+          <MetricCard label="Due" value={Math.round(Math.max(0, total - amountPaid))} />
+        </div>
+        <button type="button" onClick={saveExpense} className="mt-4 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-600">Save Expense</button>
+      </PanelShell>
+      <PanelShell title="Recent Expenses" text="Most recent saved Orchard Growers expense entries.">
+        {records.length ? <div className="overflow-x-auto"><table className="min-w-[720px] w-full text-left text-sm">
+          <thead className="bg-slate-950 text-xs uppercase text-slate-400"><tr><th className="px-3 py-3">Date</th><th className="px-3 py-3">Category</th><th className="px-3 py-3">Payee</th><th className="px-3 py-3">Description</th><th className="px-3 py-3">Total</th><th className="px-3 py-3">Due</th></tr></thead>
+          <tbody>{records.slice(0, 20).map((item) => <tr key={item.id} className="border-t border-slate-800 text-slate-300"><td className="px-3 py-3">{item.expenseDate || '—'}</td><td className="px-3 py-3">{item.category || '—'}</td><td className="px-3 py-3">{item.payee || '—'}</td><td className="px-3 py-3">{item.description || '—'}</td><td className="px-3 py-3">Rs. {Math.round(Number(item.total || 0))}</td><td className="px-3 py-3">Rs. {Math.round(Number(item.amountDue || 0))}</td></tr>)}</tbody>
+        </table></div> : <EmptyState label="No expenses recorded yet." />}
       </PanelShell>
     </section>
   );
@@ -5721,6 +6647,8 @@ function NewInvoicePanel({ products, invoiceNumber }: { products: AdminProduct[]
     billingAddress: '',
   });
   const [customerType, setCustomerType] = useState<'Retail Customer' | 'Dealer/Firm/Company'>('Retail Customer');
+  const [paymentStatus, setPaymentStatus] = useState<'Paid' | 'Part Paid' | 'Unpaid'>('Unpaid');
+  const [amountReceived, setAmountReceived] = useState('');
   const createInvoiceRow = () => ({
     id: `row-${Date.now()}-${Math.random().toString(16).slice(2)}`,
     productId: firstProduct?._id || '',
@@ -5746,6 +6674,8 @@ function NewInvoicePanel({ products, invoiceNumber }: { products: AdminProduct[]
   const discount = rowTotals.reduce((sum, item) => sum + item.discount, 0);
   const tax = rowTotals.reduce((sum, item) => sum + item.tax, 0);
   const total = rowTotals.reduce((sum, item) => sum + item.total, 0);
+  const recordedAmountReceived = paymentStatus === 'Paid' ? total : paymentStatus === 'Part Paid' ? Number(amountReceived || 0) : 0;
+  const amountDue = Math.max(0, total - recordedAmountReceived);
   const getInvoiceSummary = () => {
     const productLines = rows.map((row, index) => {
       const product = products.find((item) => item._id === row.productId);
@@ -5755,6 +6685,20 @@ function NewInvoicePanel({ products, invoiceNumber }: { products: AdminProduct[]
   };
   const saveInvoice = () => {
     try {
+      if (!Number.isFinite(recordedAmountReceived) || recordedAmountReceived < 0 || recordedAmountReceived > total) {
+        notifyLocalAction('Amount received must be between zero and the invoice total.');
+        return;
+      }
+      if (rows.some((row) => {
+        const quantity = Number(row.quantity);
+        const rate = Number(row.rate);
+        const discountPercent = Number(row.discountPercent);
+        const gstRate = Number(row.gstRate);
+        return !row.productId || !row.quantity.trim() || !Number.isFinite(quantity) || quantity <= 0 || !row.rate.trim() || !Number.isFinite(rate) || rate < 0 || !Number.isFinite(discountPercent) || discountPercent < 0 || discountPercent > 100 || !Number.isFinite(gstRate) || gstRate < 0;
+      })) {
+        notifyLocalAction('Every invoice line needs a product, positive quantity, valid rate, discount from 0 to 100, and non-negative GST.');
+        return;
+      }
       const requestedByProduct = rows.reduce((map, row) => {
         if (!row.productId) return map;
         map.set(row.productId, (map.get(row.productId) || 0) + Number(row.quantity || 0));
@@ -5780,14 +6724,23 @@ function NewInvoicePanel({ products, invoiceNumber }: { products: AdminProduct[]
         invoiceNumber: currentInvoiceNumber,
         customerType,
         customer: { ...customer },
-        rows: rows.map(({ id, ...row }) => row),
+        rows: rows.map(({ id, ...row }) => ({
+          ...row,
+          productNameSnapshot: productsById.get(row.productId)?.title || productsById.get(row.productId)?.fruitName || 'Product',
+        })),
         totals: { subtotal, discount, tax, total },
+        paymentStatus,
+        amountReceived: recordedAmountReceived,
+        amountDue,
         createdAt: new Date().toISOString(),
       };
       localStorage.setItem('orchard_invoices', JSON.stringify([invoice, ...stored]));
+      window.dispatchEvent(new Event('orchard-invoices-changed'));
       commitInvoiceNumber(currentInvoiceNumber);
       notifyLocalAction('Invoice saved locally.');
       setCustomer({ name: '', phone: '', email: '', gstin: '', paymentMethod: 'Cash', billingAddress: '' });
+      setPaymentStatus('Unpaid');
+      setAmountReceived('');
       setRows([createInvoiceRow()]);
       setCurrentInvoiceNumber(formatInvoiceNumber(getInvoiceSerial(currentInvoiceNumber) + 1));
     } catch (err) {
@@ -5797,7 +6750,8 @@ function NewInvoicePanel({ products, invoiceNumber }: { products: AdminProduct[]
   const generatePdf = () => {
     const printable = window.open('', '_blank', 'width=900,height=700');
     if (!printable) return;
-    printable.document.write(`<pre style="font:14px/1.5 system-ui;white-space:pre-wrap">${getInvoiceSummary()}</pre>`);
+    const safeSummary = getInvoiceSummary().replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    printable.document.write(`<pre style="font:14px/1.5 system-ui;white-space:pre-wrap">${safeSummary}</pre>`);
     printable.document.close();
     printable.print();
   };
@@ -5831,6 +6785,8 @@ function NewInvoicePanel({ products, invoiceNumber }: { products: AdminProduct[]
         <AdminInput label="Email" value={customer.email} onChange={(value) => updateCustomer('email', value)} placeholder="customer@example.com" type="email" />
         <AdminInput label="GST No. optional" value={customer.gstin} onChange={(value) => updateCustomer('gstin', value.toUpperCase())} placeholder="GSTIN" />
         <FormSelect label="Payment Method" value={customer.paymentMethod} onChange={(value) => updateCustomer('paymentMethod', value)} options={['Cash', 'UPI', 'Card', 'Bank', 'COD']} />
+        <FormSelect label="Payment Status" value={paymentStatus} onChange={(value) => setPaymentStatus(value as 'Paid' | 'Part Paid' | 'Unpaid')} options={['Unpaid', 'Part Paid', 'Paid']} />
+        {paymentStatus === 'Part Paid' && <AdminInput label="Amount Received" value={amountReceived} onChange={setAmountReceived} placeholder="0" type="number" />}
         <AdminInput label="Billing Address" value={customer.billingAddress} onChange={(value) => updateCustomer('billingAddress', value)} placeholder="Billing address" />
       </div>
       <div className="mt-4 overflow-x-auto rounded-xl border border-slate-800">
@@ -5875,11 +6831,13 @@ function NewInvoicePanel({ products, invoiceNumber }: { products: AdminProduct[]
           </tbody>
         </table>
       </div>
-      <div className="mt-4 grid gap-3 md:grid-cols-4">
+      <div className="mt-4 grid gap-3 md:grid-cols-3 xl:grid-cols-6">
         <MetricCard label="Subtotal" value={Math.round(subtotal)} />
         <MetricCard label="Discount" value={Math.round(discount)} />
         <MetricCard label="GST" value={Math.round(tax)} />
         <MetricCard label="Grand Total" value={Math.round(total)} />
+        <MetricCard label="Amount Received" value={Math.round(recordedAmountReceived)} />
+        <MetricCard label="Amount Due" value={Math.round(amountDue)} />
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
         <button type="button" onClick={saveInvoice} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-600">Save Invoice</button>
@@ -6628,7 +7586,7 @@ function AdminUsersPanel({
   authHeaders: Record<string, string>;
   activePage: string;
   admins: AdminAccount[];
-  onCreate: (payload: { name: string; designation: string; employeeId: string; email: string; phone: string; accountType: 'ADMIN' | 'EMPLOYEE'; adminClass: string; role: string; status: string }) => void;
+  onCreate: (payload: { name: string; designation: string; employeeId: string; email: string; phone: string; accountType: 'ADMIN' | 'EMPLOYEE'; adminClass: string; role: string; status: string; ogmpPermissions: string[] }) => void;
   onAction: (admin: AdminAccount, action: 'approve' | 'reject' | 'suspend' | 'activate' | 'terminate' | 'reset-password') => void;
   onChangeClass: (admin: AdminAccount) => void;
   onView: (admin: AdminAccount) => void;
@@ -6647,9 +7605,11 @@ function AdminUsersPanel({
     adminClass: 'CLASS_III',
     role: 'EMPLOYEE',
     status: 'PENDING',
+    ogmpPermissions: [] as string[],
   });
+  const ogmpMenuGroups = getOgmpAuthorizationMenuGroups();
   const viewerCanApprove = viewerClass === 'CLASS_I' && Boolean(viewerRole && viewerRole !== 'EMPLOYEE');
-  const updateDraft = (field: keyof typeof draft, value: string) => setDraft((current) => {
+  const updateDraft = (field: Exclude<keyof typeof draft, 'ogmpPermissions'>, value: string) => setDraft((current) => {
     const next = { ...current, [field]: value };
     if (field === 'role') {
       if (!viewerCanApprove) next.status = 'PENDING';
@@ -6673,6 +7633,7 @@ function AdminUsersPanel({
       ...current,
       adminClass: category.adminClass,
       accountType: category.employee ? 'EMPLOYEE' : 'ADMIN',
+      ogmpPermissions: category.employee ? current.ogmpPermissions : [],
       role: category.employee
         ? ['ADMIN', 'SUPER_ADMIN'].includes(current.role) ? 'EMPLOYEE' : current.role
         : current.role === 'EMPLOYEE' ? 'ADMIN' : current.role,
@@ -6682,6 +7643,48 @@ function AdminUsersPanel({
   const submitDraft = (event: FormEvent) => {
     event.preventDefault();
     onCreate(draft);
+  };
+  const toggleOgmpPermission = (permissionKey: string, enabled: boolean, descendantKeys: string[] = []) => {
+    setDraft((current) => {
+      const next = new Set(current.ogmpPermissions);
+      if (enabled) {
+        next.add(permissionKey);
+      } else {
+        const segments = permissionKey.split(':');
+        const groupKey = segments.slice(0, 2).join(':');
+        const itemKey = segments.slice(0, 3).join(':');
+        const group = ogmpMenuGroups.find((entry) => entry.id === groupKey);
+        const item = group?.items.find((entry) => entry.id === itemKey);
+        const inheritedFromGroup = next.has(groupKey);
+        const inheritedFromItem = segments.length > 3 && next.has(itemKey);
+
+        if (segments.length === 3 && inheritedFromGroup && group) {
+          group.items.forEach((entry) => {
+            if (entry.id === permissionKey) return;
+            if (entry.children.length) entry.children.forEach((child) => next.add(child.id));
+            else next.add(entry.id);
+          });
+        } else if (segments.length > 3 && item && (inheritedFromGroup || inheritedFromItem)) {
+          if (inheritedFromGroup && group) {
+            group.items.forEach((entry) => {
+              if (entry.id !== item.id) {
+                if (entry.children.length) entry.children.forEach((child) => next.add(child.id));
+                else next.add(entry.id);
+              } else {
+                entry.children.filter((child) => child.id !== permissionKey).forEach((child) => next.add(child.id));
+              }
+            });
+          } else {
+            item.children.filter((child) => child.id !== permissionKey).forEach((child) => next.add(child.id));
+          }
+        }
+        next.delete(groupKey);
+        if (segments.length > 3) next.delete(itemKey);
+        next.delete(permissionKey);
+        descendantKeys.forEach((key) => next.delete(key));
+      }
+      return { ...current, ogmpPermissions: [...next] };
+    });
   };
 
   if (activePage === 'Assign Admin/Employee') {
@@ -6701,7 +7704,7 @@ function AdminUsersPanel({
             <select value={selectedCategory?.id || ''} onChange={(event) => selectCategory(event.target.value)} className="mt-2 h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-white outline-none focus:border-emerald-400">
               {assignableCategories.map((category) => (
                 <option key={category.id} value={category.id}>
-                  {category.label} · {category.employee ? employeeClassDescriptions[category.adminClass] : adminClassDescriptions[category.adminClass]}
+                  {category.label}
                 </option>
               ))}
             </select>
@@ -6721,6 +7724,53 @@ function AdminUsersPanel({
               {viewerCanApprove && <option value="ACTIVE">ACTIVE (Class I approval)</option>}
             </select>
           </label>
+          <fieldset disabled={draft.accountType !== 'EMPLOYEE'} className="lg:col-span-2 rounded-xl border border-slate-700 bg-slate-950 p-4 disabled:opacity-60">
+            <div className="mb-3">
+              <legend className="text-sm font-black text-white">OGMP Authorization</legend>
+              <p className="mt-1 text-xs font-semibold text-slate-400">
+                Select the menus and submenus this employee can access. Admin accounts follow their Admin Class permissions.
+              </p>
+            </div>
+            {draft.accountType !== 'EMPLOYEE' ? null : (
+              <div className="grid gap-3 xl:grid-cols-2">
+                {ogmpMenuGroups.map((group) => {
+                  const groupKeys = group.items.flatMap((item) => [item.id, ...item.children.map((child) => child.id)]);
+                  const groupFullySelected = group.items.every((item) =>
+                    hasAssignedOgmpPermission(draft.ogmpPermissions, item.id) ||
+                    (item.children.length > 0 && item.children.every((child) => hasAssignedOgmpPermission(draft.ogmpPermissions, child.id)))
+                  );
+                  return (
+                    <section key={group.id} className="rounded-lg border border-slate-800 bg-slate-900 p-3">
+                      <label className="flex items-center gap-2 text-sm font-black text-emerald-300">
+                        <input type="checkbox" checked={draft.ogmpPermissions.includes(group.id) || groupFullySelected} onChange={(event) => toggleOgmpPermission(group.id, event.target.checked, groupKeys)} />
+                        {group.title}
+                      </label>
+                      <div className="mt-2 space-y-2 pl-5">
+                        {group.items.map((item) => (
+                          <div key={item.id}>
+                            <label className="flex items-center gap-2 text-xs font-bold text-slate-200">
+                              <input type="checkbox" checked={hasAssignedOgmpPermission(draft.ogmpPermissions, item.id) || (item.children.length > 0 && item.children.every((child) => hasAssignedOgmpPermission(draft.ogmpPermissions, child.id)))} onChange={(event) => toggleOgmpPermission(item.id, event.target.checked, item.children.map((child) => child.id))} />
+                              {item.label}
+                            </label>
+                            {item.children.length > 0 && (
+                              <div className="mt-1 grid gap-1 pl-6 sm:grid-cols-2">
+                                {item.children.map((child) => (
+                                  <label key={child.id} className="flex items-start gap-2 text-xs font-medium text-slate-400">
+                                    <input type="checkbox" checked={hasAssignedOgmpPermission(draft.ogmpPermissions, child.id)} onChange={(event) => toggleOgmpPermission(child.id, event.target.checked)} />
+                                    {child.label}
+                                  </label>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+            )}
+          </fieldset>
           <div className="lg:col-span-2">
             <button type="submit" className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-500">
               Create {draft.accountType === 'EMPLOYEE' ? 'Employee' : 'Admin'} Account
@@ -7009,9 +8059,43 @@ function EfruitTransactionsPanel({
   const settlementTotal = settlements.reduce((sum, settlement) => sum + Number(settlement.netAmount || settlement.grossAmount || 0), 0);
   const commissionTotal = commissions.reduce((sum, commission) => sum + Number(commission.totalAmount || commission.commissionAmount || 0), 0);
   const refundTotal = refunds.reduce((sum, refund) => sum + Number(refund.amount || 0), 0);
+  const financialRows = [
+    ['Record Type', 'Count', 'Amount (INR)'],
+    ['Payments', String(payments.length), String(paymentTotal)],
+    ['Settlements', String(settlements.length), String(settlementTotal)],
+    ['Commission', String(commissions.length), String(commissionTotal)],
+    ['Refunds', String(refunds.length), String(refundTotal)],
+  ];
+  const downloadFinancialCsv = () => {
+    const csv = financialRows.map((row) => row.map((value) => `"${value.replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'efruitmandi-financial-snapshot.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+  const printFinancialSnapshot = () => {
+    const printable = window.open('', '_blank', 'width=800,height=600');
+    if (!printable) return;
+    printable.document.write(`<h1>eFruitMandi Financial Snapshot</h1><p>Automatic marketplace records · read-only · ${new Date().toLocaleString()}</p><table border="1" cellpadding="8" cellspacing="0"><tr><th>Record Type</th><th>Count</th><th>Amount (INR)</th></tr>${financialRows.slice(1).map((row) => `<tr><td>${row[0]}</td><td>${row[1]}</td><td>${formatAdminMoney(Number(row[2]))}</td></tr>`).join('')}</table><p>This snapshot summarizes recorded payments, settlements, commission, and refunds. It is not net profit/loss because marketplace operating-cost records are not available in this ledger.</p>`);
+    printable.document.close();
+    printable.focus();
+    printable.print();
+  };
 
   return (
     <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold text-white">eFruitMandi Financial Snapshot</h2>
+          <p className="mt-1 text-xs font-semibold text-slate-400">Automated records are view-only in OGMP. This is a transaction summary; marketplace cost records are not available here for a net profit/loss calculation.</p>
+        </div>
+        <div className="flex gap-2">
+          <button type="button" onClick={downloadFinancialCsv} className="rounded-lg bg-slate-700 px-3 py-2 text-xs font-bold text-white hover:bg-slate-600">Download CSV</button>
+          <button type="button" onClick={printFinancialSnapshot} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-600">Print / Save PDF</button>
+        </div>
+      </div>
       <div className="mb-4 grid gap-3 md:grid-cols-4">
         <MetricCard label="Payments" value={`${payments.length} / ${formatAdminMoney(paymentTotal)}`} />
         <MetricCard label="Settlements" value={`${settlements.length} / ${formatAdminMoney(settlementTotal)}`} />
@@ -8515,17 +9599,52 @@ function EfruitMandiLotsPanel({
   products: AdminProduct[];
   onViewFile: (file: UploadedFile) => void;
 }) {
-  const lots = products.filter((product) =>
-    product.createdSource === 'grower' ||
-    Boolean(product.lotNo) ||
-    Array.isArray(product.gradeLots)
-  );
+  const lots = products.filter((product) => product.createdSource === 'grower');
+  const rows = [
+    ['Lot', 'Grower', 'Fruit', 'Variety', 'Quality', 'Quantity (boxes)', 'Status', 'Listed At'],
+    ...lots.map((product) => [
+      product.lotNo || product.title || '',
+      getProductGrowerName(product),
+      product.fruitName || '',
+      product.variety || '',
+      product.quality || '',
+      String(product.quantity || 0),
+      formatProductStatus(product.status || 'SOLD'),
+      product.createdAt || '',
+    ]),
+  ];
+  const downloadCsv = () => {
+    const csv = rows.map((row) => row.map((value) => `"${String(value).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'efruitmandi-automatic-lots.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+  const printReport = () => {
+    const printable = window.open('', '_blank', 'width=1000,height=750');
+    if (!printable) return;
+    const escapeHtml = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const body = rows.slice(1).map((row) => `<tr>${row.map((value) => `<td>${escapeHtml(String(value))}</td>`).join('')}</tr>`).join('');
+    printable.document.write(`<!doctype html><html><head><title>eFruitMandi lot report</title><style>body{font:12px Arial,sans-serif;padding:24px;color:#111}h1{font-size:20px}p{color:#555}table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:7px;text-align:left}th{background:#eee}</style></head><body><h1>eFruitMandi Automatic Lot Report</h1><p>Read-only marketplace records · ${lots.length} lots · ${new Date().toLocaleString()}</p><table><thead><tr>${rows[0].map((value) => `<th>${escapeHtml(value)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></body></html>`);
+    printable.document.close();
+    printable.focus();
+    printable.print();
+  };
 
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
       <div className="flex flex-col gap-2 border-b border-slate-800 p-4 sm:flex-row sm:items-center sm:justify-between">
-        <h2 className="text-lg font-bold text-white">eFruitMandi Listed Lots</h2>
-        <span className="text-xs font-bold text-slate-400">{lots.length} lots</span>
+        <div>
+          <h2 className="text-lg font-bold text-white">eFruitMandi Automatic Lots</h2>
+          <p className="mt-1 text-xs font-semibold text-slate-400">Synced from eFruitMandi. View and export only; OGMP cannot create or edit these listings.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-slate-400">{lots.length} lots</span>
+          <button type="button" onClick={downloadCsv} className="rounded-lg bg-slate-700 px-3 py-2 text-xs font-bold text-white hover:bg-slate-600">Download CSV</button>
+          <button type="button" onClick={printReport} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-600">Print / Save PDF</button>
+        </div>
       </div>
       <div className="overflow-x-auto">
         <table className="min-w-[1050px] w-full text-left text-sm">
@@ -10109,7 +11228,7 @@ function getTabFromPath(pathname: string): AdminTab {
 function getDefaultTabForPlatform(platform: AdminPlatform, role: AdminRole, adminClass?: AdminClass): AdminTab {
   const defaultTabs: Record<AdminPlatform, AdminTab> = {
     main: 'dashboard',
-    orchard: 'inventory',
+      orchard: 'orchardDashboard',
     orchardAi: 'orchardAiDashboard',
     efruitmandi: 'efruitDashboard',
     userManagement: 'adminUsers',
@@ -10190,11 +11309,12 @@ function formatInvoiceNumber(serial: number, year = new Date().getFullYear()) {
   return `OG/${year}/${String(serial).padStart(7, '0')}`;
 }
 
-function getNextInvoiceNumber(orders: AdminOrder[] = []) {
+function getNextInvoiceNumber(orders: AdminOrder[] = [], savedInvoiceNumbers: string[] = []) {
   const year = new Date().getFullYear();
   const savedSerial = Number(getAdminStorageItem(INVOICE_SEQUENCE_KEY) || 0);
   const onlineSerial = orders.reduce((max, order) => Math.max(max, getInvoiceSerial(order.invoiceNumber)), 0);
-  return formatInvoiceNumber(Math.max(savedSerial, onlineSerial) + 1, year);
+  const localSerial = savedInvoiceNumbers.reduce((max, invoiceNumber) => Math.max(max, getInvoiceSerial(invoiceNumber)), 0);
+  return formatInvoiceNumber(Math.max(savedSerial, onlineSerial, localSerial) + 1, year);
 }
 
 function commitInvoiceNumber(invoiceNumber: string) {
