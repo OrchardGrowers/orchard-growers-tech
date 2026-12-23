@@ -1622,7 +1622,7 @@ function App() {
   const routeTab = getTabFromPath(location.pathname);
   const adminRole = normalizeAdminRole(admin?.role);
   const currentAdminEmail = normalizeAdminEmail(admin?.email || '');
-  const currentAdminAccountType = getAdminAccountType(admin);
+  const currentAdminAccountType = getAdminAccountType(admin ?? undefined);
   const currentAdminClass = admin?.adminClass || (classIAdminEmails.has(currentAdminEmail)
     ? 'CLASS_I'
     : classIIAdminEmails.has(currentAdminEmail)
@@ -6603,7 +6603,7 @@ function OrchardExpenseEntryPanel() {
       </div>
       <PanelShell title="Record Orchard Growers Expense" text="Save a manual company expense for Orchard Growers reports. These records stay in this browser and are not posted to eFruitMandi.">
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          <AdminInput label="Expense Date" value={draft.expenseDate} onChange={(value) => update('expenseDate', value)} type="date" />
+          <AdminInput label="Expense Date" value={draft.expenseDate} onChange={(value) => update('expenseDate', value)} type="date" placeholder="" />
           <FormSelect label="Category" value={draft.category} onChange={(value) => update('category', value)} options={['Payroll', 'Rent', 'Utilities', 'Logistics', 'Marketing', 'Repairs', 'Professional Fees', 'Travel', 'Other']} />
           <AdminInput label="Payee / Supplier" value={draft.payee} onChange={(value) => update('payee', value)} placeholder="Name or business" />
           <AdminInput label="Taxable Amount" value={draft.taxableAmount} onChange={(value) => update('taxableAmount', value)} placeholder="0" type="number" />
