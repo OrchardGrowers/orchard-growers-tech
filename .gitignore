@@ -143,3 +143,4 @@ logs/
 
 # Local production environment
 apps/efruitmandi-frontend/.env.production
+apps/efruitmandi-frontend/.env.localtest*

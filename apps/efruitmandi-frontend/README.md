@@ -1,70 +1,40 @@
-# Getting Started with Create React App
+# eFruitMandi Frontend
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+This React 18 and Vite app provides the eFruitMandi marketplace UI. Its route tree is in [src/App.js](src/App.js); API requests use the shared Axios client in [src/services/api.js](src/services/api.js).
 
-## Available Scripts
+## Main journeys and access
 
-In the project directory, you can run:
+| Area | Behavior in source |
+| --- | --- |
+| Public discovery | Home, auctions, lot details, search, fruit discovery, grower/buyer directories and profiles, mandi rates, and editorial pages are routed in the app. Public listings and profiles come from backend APIs; guides and blog articles are frontend content. |
+| Growers | Registration/login is available through OTP/auth APIs. Growers can maintain profiles, submit KYC, and create lots. Product creation is authenticated and passes grower listing authorization; KYC eligibility is checked for deal actions. |
+| Buyers | Buyers can browse public lots and submit or manage offers through protected buyer APIs. Accepting an offer is a grower action. |
+| Drivers and delivery | Delivery screens are behind a frontend token check. Delivery actions and tracking use role/ownership-protected backend routes. The separate order tracking summary endpoint is described in the Orchard README because it is also used by that app. |
 
-### `npm start`
+Public APIs include product/auction reads, search, public profile discovery, and rates. Profile, KYC, listing, offer, order, and delivery operations use authenticated endpoints where defined by the backend. The server models user profile roles as grower, buyer, and driver; visibility is not inferred just from a frontend route.
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+Product and auction visibility is decided by the backend's shared public-lot access and lifecycle services. Deleted lots are excluded; historical lot records may remain public. Auction end, cancellation, expiry, and completed-order rules are applied separately. See [product routes](../backend/routes/productRoutes.js), [public lot access](../backend/services/publicLotAccessService.js), and [deal lifecycle](../backend/services/dealLifecycleService.js).
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+## Content and SEO
 
-### `npm test`
+Editorial pages such as the Apple grower guide are defined in frontend data and rendered by the blog/SEO page components. The current source tree routes the Apple marketplace hub at /fruit-growers/apple and the Avocado fruit hub at /fruits/avocado; /blog/fruit-growers/apple remains a distinct article route. The hub uses public product, fruit-discovery, and mandi-rate APIs, with content rendered only when data is available.
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+Route metadata is handled by the SEO component and page props. Vercel config routes selected SEO paths through api/public-page.js, serves prerendered pages where configured, redirects the legacy avocado fruit-lots path, and rewrites /sitemap.xml to the backend. The backend sitemap is assembled from configured public routes and eligible public data. See [SEO component](src/components/SEO.jsx), [Vercel config](vercel.json), [public-page handler](api/public-page.js), [prerender script](scripts/prerender-seo.cjs), and [backend sitemap route](../backend/routes/sitemapRoutes.js).
 
-### `npm run build`
+The postbuild prerender step fetches the backend sitemap and public data. The SEO validation script also makes HTTP requests to the configured site endpoints. Domain strings in source/config do not prove that a particular build or domain is live.
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+## Local scripts and API configuration
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+Scripts from this app's package manifest:
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+- npm run dev or npm start: run Vite in development mode.
+- npm run build: build with Vite, then run the postbuild prerender step.
+- npm run preview: serve the built app with Vite preview.
+- npm run test:fruit-search: run the fruit-search ranking script.
+- npm run test:seo: run the local SEO indexing tests.
+- npm run validate:seo: request hosted site, robots, sitemap, and route URLs; this is not an offline check.
+- npm test is a placeholder that reports no tests are configured for the general frontend test command.
 
-### `npm run eject`
+The API client reads VITE_API_BASE_URL, REACT_APP_API_BASE_URL, VITE_API_URL, or REACT_APP_API_URL. File and socket URL names include VITE_FILE_BASE_URL, REACT_APP_FILE_BASE_URL, VITE_SOCKET_URL, and REACT_APP_SOCKET_URL. Set values in the deployment environment; this README intentionally contains no values.
 
-**Note: this is a one-way operation. Once you `eject`, you can't go back!**
-
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
-
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
-
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
-
-## Learn More
-
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
-
-To learn React, check out the [React documentation](https://reactjs.org/).
-
-### Code Splitting
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
-
-### Analyzing the Bundle Size
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
-
-### Making a Progressive Web App
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
-
-### Advanced Configuration
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
-
-### Deployment
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
-
-### `npm run build` fails to minify
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+Vercel configuration is present in the repository, but deployment status, current response headers/statuses, API availability, production data, and enabled third-party integrations are unverified.
