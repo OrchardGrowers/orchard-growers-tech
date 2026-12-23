@@ -81,7 +81,10 @@ const readAdminJson = <T,>(key: string): T | null => {
 };
 const readAdminThemeMode = (): AdminThemeMode => {
   const stored = getAdminStorageItem(ADMIN_THEME_KEY);
-  return stored === 'light' || stored === 'dark' || stored === 'system' ? stored : 'system';
+  if (stored === 'light' || stored === 'dark' || stored === 'system') return stored;
+
+  // The previous version saved 'system' even when the user never chose a theme.
+  return getAdminStorageItem(LEGACY_ADMIN_THEME_KEY) === 'light' ? 'light' : 'dark';
 };
 
 const readResponseJson = async (res: Response) => {
@@ -1259,7 +1262,8 @@ const adminRoleLabels: Record<AdminRole, string> = {
   VIEWER: 'Viewer',
   EMPLOYEE: 'Employee',
 };
-const ADMIN_THEME_KEY = 'adminThemeMode';
+const LEGACY_ADMIN_THEME_KEY = 'adminThemeMode';
+const ADMIN_THEME_KEY = 'adminThemeMode:v2';
 const adminThemeModes: { mode: AdminThemeMode; label: string }[] = [
   { mode: 'light', label: 'Light' },
   { mode: 'dark', label: 'Dark' },
